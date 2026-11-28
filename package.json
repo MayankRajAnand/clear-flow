@@ -32,7 +32,6 @@
     "code-graph",
     "architecture",
     "flowchart",
-    "diagram",
     "mermaid",
     "visualization",
     "walkthrough",
@@ -145,7 +144,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm test && npm run build",
-    "package": "npx --yes @vscode/vsce package --no-dependencies"
+    "package": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",

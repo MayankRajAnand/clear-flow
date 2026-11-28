@@ -14,7 +14,7 @@ coverage/**
 **/*.map
 *.vsix
 tsconfig.json
-vitest.config.ts
+vitest.config.mts
 .gitignore
 .DS_Store
 **/__pycache__/**
