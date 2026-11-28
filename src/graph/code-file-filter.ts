@@ -1,5 +1,6 @@
 // Pure syntactic classifier separating executable source files from config, documentation, data, and binary assets.
 // Non-code files are excluded from LSP symbol queries and stay in `model.notCode` unless connected to a code node in the flow.
+// In short: given a file path, `isCodeFile()` tells the graph builder whether to treat it as a code node or a non-code asset.
 
 const NON_CODE_EXTS = new Set([
   'json', 'jsonc', 'json5', 'jsonl', 'ndjson',
@@ -14,6 +15,10 @@ const NON_CODE_EXTS = new Set([
   'zip', 'tar', 'gz', 'vsix', 'map',
 ]);
 
+/**
+ * Returns true if `path` looks like an executable source file (e.g. `.ts`, `.py`, `.go`).
+ * Files without an extension, `.env*` files, and known config/doc/asset extensions return false.
+ */
 export function isCodeFile(path: string): boolean {
   const base = path.replace(/\\/g, '/').split('/').pop()?.trim() ?? '';
   if (!base || /^\.env(?:\.|$)/i.test(base)) return false;
