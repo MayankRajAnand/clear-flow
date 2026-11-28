@@ -1,0 +1,133 @@
+# Clear Flow: Code Flow Visualizer for Copilot, Claude Code & Codex
+
+**Turn AI code explanations into interactive, source-verified flow diagrams and step-by-step walkthroughs inside VS Code — 100% local, zero extra AI tokens.**
+
+When you ask **GitHub Copilot Chat**, **Claude Code**, or **OpenAI Codex** how a feature or subsystem works, you get back a wall of multi-paragraph prose. You still have to open every file, locate every function, verify whether the AI hallucinated a symbol, and mentally reconstruct the call graph.
+
+**Clear Flow** sits natively beside your AI coding agent and turns every answer into a **clickable, left-to-right horizontal architecture & call-flow diagram** verified against VS Code's live Language Server (LSP) in under a second.
+
+---
+
+## Why Clear Flow?
+
+| Capability | Plain AI Chat / Native Mermaid | Static Call-Hierarchy Tools | Paid SaaS AI Diagrammers | **Clear Flow** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Source-Verified Symbols & Edges** | No (100% unverified LLM text) | Yes (LSP) | No (unverified cloud LLM) | **Yes — Every card & solid arrow is LSP-verified** |
+| **Flags Missing / Hallucinated Code** | No | N/A | No | **Yes — Red `Unresolved reference` badge** |
+| **Plain-English Narrative on Cards** | No | No (raw AST dump of 50+ nodes) | Yes | **Yes — Curated to your question's anchor symbols** |
+| **Bridges Uncited Helper Functions** | No | Manual expansion | No | **Yes — Auto-bridges 1–4 hops (`calls via h1 → h2`)** |
+| **Interactive Step-by-Step Walkthrough** | No | No | Static slides | **Yes — 1-Node + 1-Edge Spotlight with pinned controls** |
+| **Multi-Turn Follow-Up Merging (`Q1 → Q2`)** | Lost in scrollback | Overwrites view | Separate diagrams | **Yes — Automatically links related follow-up questions** |
+| **Extra Token Cost / API Keys Required** | Extra prompt tokens | $0 | $19–$50/mo subscription | **$0 — Zero extra LLM calls, 100% local** |
+
+---
+
+## Key Features
+
+### 1. Universal Multi-Agent Support (Copilot + Claude Code + Codex)
+Works seamlessly with your existing AI coding workflow:
+- **GitHub Copilot Chat** (VS Code Agent mode)
+- **Claude Code** (VS Code extension & CLI)
+- **OpenAI Codex** (VS Code extension & CLI)
+
+On workspace open, Clear Flow configures lightweight local turn-capture hooks (`.github/hooks/clear-flow.json`, `.claude/settings.local.json`, `.codex/hooks.json`) and automatically hides them in `.git/info/exclude` so your `git status` stays **100% clean**.
+
+### 2. LSP-Verified Code Evidence Ladder
+Clear Flow never takes an AI agent's word for how two functions connect. It queries VS Code's active language servers (`DocumentSymbol`, `CallHierarchy`, `Implementation`, `Reference`, and `Definition` providers) and labels every connection with real code evidence:
+- **`calls`** *(solid arrow)* — Direct function or method call verified by Call Hierarchy. Clicking the pill opens the exact call-site line in your editor.
+- **`calls via helperA → helperB`** *(solid arrow)* — Automatically bridges 1 to 4 intermediate workspace helper functions that the AI didn't explicitly cite.
+- **`implements`** *(solid arrow)* — Connects an `interface` or abstract contract to its concrete class/method implementation.
+- **`instantiates` / `uses` / `registers callback`** *(solid arrow)* — Verified runtime value reference inside the caller's declaration span (automatically excluding pure TypeScript `interface` and `.d.ts` type imports so type contracts never get false runtime arrows).
+- **Unlabeled dotted arrow (`gap`)** — Shown only as a fallback when consecutive flow steps cross an unresolvable boundary (such as a JS-to-C++ IPC bridge, HTTP boundary, or dynamic event bus).
+- **`Unresolved reference` badge** — Immediately flags any cited file or symbol that does not exist in your workspace.
+
+### 3. Interactive Step-by-Step Guided Walkthrough (`▶ Step-by-Step Walkthrough`)
+Click **▶ Step-by-Step Walkthrough** in the header (or click any **`Step N`** badge on a card) to tour the execution flow one hop at a time:
+- **Single-Hop Spotlight:** Highlights **1 active target card + 1 primary incoming edge + its immediate caller card**, with an animated directional current flowing along the active connection.
+- **Pinned Top-Right `◀ Prev` / `Next ▶` Controls:** Fixed button coordinates in the top-right corner of the Walkthrough Spotlight Card let you step through an entire 20-step architecture flow without moving your mouse a single pixel.
+- **Big Picture Mental Model:** Surfaces the section's high-level architectural summary right inside the spotlight banner.
+- **Guaranteed In-Viewport Camera Framing:** Automatically frames both caller and target together when close, or centers directly on the active card at crisp zoom during wide cross-canvas jumps.
+
+### 4. Semantic Card Badges & Unified Horizontal DAG Layout
+- **Semantic Symbol Badges:** Color-coded pills mapped from `vscode.SymbolKind` (`interface`, `class`, `fn`, `method`, `const`), with dashed contract borders distinguishing interfaces from runtime classes.
+- **Architectural Layer Pills:** Displays the repository/module layer (`interface/`, `applets/`, `framework/`) on every card.
+- **Sugiyama Left-to-Right DAG Layout:** Global cycle-free rank assignment with backward rank tightening and elevation-sorted orthogonal routing ensures directed edges flow cleanly left-to-right with zero overlapping cards or edge labels.
+
+### 5. Multi-Turn Session Evolution (`Q1 → Q2`) & Multi-Tab Isolation
+- **Related Follow-Ups Merge Automatically:** Ask `Q1` (*"How does applet initialization work?"*), then ask a related follow-up `Q2` (*"How does error recovery work during init?"*). Clear Flow automatically merges `Q1 · Q2` into the active diagram tab and shows how `Q2` connects to `Q1`.
+- **Unrelated Questions Open in a New Tab:** Switch topics (or include `"new graph"` / `"fresh graph"` in your prompt) and Clear Flow opens a separate native VS Code editor tab (`Graph: <question>`), preserving your earlier diagrams.
+
+### 6. 1-Hop Context-Curated "Explain with AI" & 1-Click Verified Mermaid Export
+- **✦ Explain with AI (`⋯` or Right-Click):** Right-click any card or connection arrow and choose **✦ Explain with AI**. Clear Flow pre-fills your chat input with the symbol's exact `file:line` span, summary bullets, and its **1-hop incoming and outgoing connections** in the graph.
+- **1-Click `Copy Mermaid`:** Deterministically exports the LSP-verified graph (complete with step numbers, symbol kinds, `file:line`, and verified edge labels) as a `flowchart LR` Mermaid code block ready to paste into GitHub PRs, Notion, or Markdown docs.
+
+---
+
+## Quick Start
+
+1. **Open any project folder** in VS Code.
+2. When prompted (*"Enable Clear Flow AI agent hooks for this workspace?"*), click **Enable** (or run the command **`Clear Flow: Enable AI Agent Hooks for Workspace`** from the Command Palette `Cmd+Shift+P` / `Ctrl+Shift+P`).
+3. Open **GitHub Copilot Chat** (in **Agent** mode), **Claude Code**, or **OpenAI Codex** and ask how any feature, request flow, or module works.
+4. When the answer finishes, click **Visualize Code Flow** in the notification toast — or click the **Visualize Code Flow** hierarchy icon in the top-right of the Chat panel title bar.
+5. **Explore your code flow:**
+   - **Click** any symbol title, `file:line` subtitle, bullet citation, folded helper call, or solid edge label to jump straight to that line in the editor.
+   - **Click `▶ Step-by-Step Walkthrough`** to step through the execution order (`Step 1` → `Step 2` → …).
+   - **Right-click** any card or edge pill to **✦ Explain with AI** or copy its Markdown summary.
+   - **Click `Copy Mermaid`** in the header to export a verified Mermaid flowchart for your PR or documentation.
+
+---
+
+## Commands
+
+Open the Command Palette (`Cmd+Shift+P` on macOS / `Ctrl+Shift+P` on Windows & Linux):
+
+| Command | Title | Description |
+| :--- | :--- | :--- |
+| `clearFlow.openFlow` | **Clear Flow: Visualize Code Flow** | Opens the interactive flow diagram for the latest captured AI explanation (also available as a button in the Chat panel title bar). |
+| `clearFlow.selectTurn` | **Clear Flow: Select Captured Flow...** | Browse and open any of the last 100 captured Q&A turns in the current workspace. |
+| `clearFlow.setupHooks` | **Clear Flow: Enable AI Agent Hooks for Workspace (Copilot, Claude, Codex)** | Configures local lifecycle hooks for GitHub Copilot, Claude Code, and OpenAI Codex and adds them to `.git/info/exclude`. |
+
+---
+
+## Extension Settings
+
+Configure Clear Flow under **Settings (`Cmd+,` / `Ctrl+,`) → Extensions → Clear Flow**:
+
+| Setting | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `clearFlow.agents` | `string[]` | `["copilot", "claude", "codex"]` | Which AI coding agents to configure local turn-capture hooks for in this workspace. |
+| `clearFlow.layers` | `object` | `{}` | Optional custom architectural layer names mapped by repository and path prefix (e.g. `{ "my-repo": { "src/native/": "Native Layer", "src/api/": "API" } }`). |
+| `clearFlow.extraRoots` | `string[]` | `[]` | Additional repository paths outside the current workspace that cited file links are trusted to open and analyze. |
+
+---
+
+## Requirements & Language Support
+
+- **VS Code** `1.90.0` or newer
+- **Python 3** available on `PATH` (`python3` on macOS/Linux, `python` on Windows) for the lightweight stdlib-only turn-capture hook script
+- **Active VS Code Language Extension** for the languages in your repository so Call Hierarchy, Implementations, and References can be verified:
+
+| Language | Recommended VS Code Extension |
+| :--- | :--- |
+| **TypeScript / JavaScript** | Built-in to VS Code (zero setup) |
+| **Python** | Python (`ms-python.python` + Pylance) |
+| **C / C++** | C/C++ (`ms-vscode.cpptools`) or `clangd` |
+| **Rust** | `rust-analyzer` |
+| **Go** | Go (`golang.go` / `gopls`) |
+| **Java** | Language Support for Java (`redhat.java`) |
+
+> **Tip:** Even if a language has no active language server installed, Clear Flow still builds cards from the AI answer's file links, attaches sentence bullets, and connects consecutive steps with dotted `gap` arrows.
+
+---
+
+## Privacy & Security
+
+- **100% Local Execution:** Clear Flow makes **zero external network requests**, uses **zero extra LLM tokens**, and requires **no API keys or cloud accounts**.
+- **Workspace Storage Isolation:** Captured turn logs and cached graphs are stored locally in VS Code's per-workspace storage directory (`workspaceStorage/<id>/clear-flow/`) and automatically capped at the 100 most recent turns.
+- **Clean Git Status:** Generated hook configurations are automatically excluded via `.git/info/exclude` (including support for git worktrees and submodules) so they never pollute your commits or pull requests.
+
+---
+
+## License
+
+Copyright © 2026 Mayank Raj Anand. All rights reserved. See [LICENSE](LICENSE) for details.

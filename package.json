@@ -1,0 +1,164 @@
+{
+  "name": "clear-flow",
+  "displayName": "Clear Flow: Code Flow Visualizer for Copilot, Claude Code & Codex",
+  "description": "Turn GitHub Copilot, Claude Code & OpenAI Codex explanations into interactive, LSP-verified code flow diagrams & step-by-step walkthroughs - 100% local, zero extra AI tokens.",
+  "version": "0.1.0",
+  "publisher": "clear-flow",
+  "author": {
+    "name": "Mayank Raj Anand"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0B0F19",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Visualization",
+    "AI",
+    "Chat",
+    "Programming Languages",
+    "Education",
+    "Other"
+  ],
+  "keywords": [
+    "clear-flow",
+    "code-flow",
+    "call-graph",
+    "code-graph",
+    "architecture",
+    "flowchart",
+    "diagram",
+    "mermaid",
+    "visualization",
+    "walkthrough",
+    "codetour",
+    "onboarding",
+    "copilot",
+    "github-copilot",
+    "claude",
+    "claude-code",
+    "codex",
+    "ai",
+    "lsp",
+    "call-hierarchy",
+    "dependency-graph",
+    "static-analysis",
+    "code-understanding",
+    "code-navigation",
+    "developer-tools",
+    "react-flow",
+    "typescript",
+    "javascript",
+    "python",
+    "cpp",
+    "rust"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Local AI agent hooks and cross-repository file navigation require a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Clear Flow requires local filesystem access for AI agent lifecycle hooks and workspace log storage."
+    }
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "clearFlow.openFlow",
+        "title": "Visualize Code Flow",
+        "category": "Clear Flow",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "clearFlow.selectTurn",
+        "title": "Select Captured Flow...",
+        "category": "Clear Flow"
+      },
+      {
+        "command": "clearFlow.setupHooks",
+        "title": "Enable AI Agent Hooks for Workspace (Copilot, Claude, Codex)",
+        "category": "Clear Flow"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "clearFlow.openFlow",
+          "when": "view =~ /^workbench\\.panel\\.chat/ || view =~ /claude|codex/i",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Clear Flow",
+      "properties": {
+        "clearFlow.agents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "copilot",
+              "claude",
+              "codex"
+            ]
+          },
+          "default": [
+            "copilot",
+            "claude",
+            "codex"
+          ],
+          "description": "AI coding agents to configure local turn-capture hooks for in this workspace."
+        },
+        "clearFlow.layers": {
+          "type": "object",
+          "default": {},
+          "description": "Optional architectural layer names by repository and path prefix, e.g. { \"my-repo\": { \"src/native/\": \"Native\" } }."
+        },
+        "clearFlow.extraRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional repository folders outside the workspace that links may open."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build:prod",
+    "build": "node scripts/build.mjs",
+    "build:prod": "node scripts/build.mjs --production",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm test && npm run build",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "@xyflow/react": "^13.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/vscode": "1.90",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

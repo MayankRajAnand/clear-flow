@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+logs/
+.cache/
+*.vsix
+.DS_Store
+__pycache__/
+*.pyc
+.env
+
+docs/
