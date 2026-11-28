@@ -1,5 +1,4 @@
-// Unit tests for the Markdown parser (`segment`, `mask`, `inlines`, `parseTarget`).
-// Verifies how raw LLM answers are split into stages/blocks, how code and links are masked and restored into UI tokens, and how file/line citations are normalized.
+// markdown-parser.test.ts verifies answer segmentation, inline Markdown, and file citations.
 
 import { describe, expect, it } from 'vitest';
 import { inlines, mask, parseTarget, segment } from './markdown-parser.ts';
@@ -105,6 +104,7 @@ describe('parseTarget', () => {
     ['<src/my file.ts>', '/work/src/my file.ts', 1],
     ['file:///work/my%20file.ts#L4', '/work/my file.ts', 4],
     ['file:///C:/work/a.ts:9', 'C:/work/a.ts', 9],
+    ['file://server/share/src/../a.ts#L1', '//server/share/a.ts', 1],
     [String.raw`C:\work\a.ts:7`, 'C:/work/a.ts', 7],
     ['docs/50%.md', '/work/docs/50%.md', 1],
     ['src/a%23L5.ts', '/work/src/a#L5.ts', 1],

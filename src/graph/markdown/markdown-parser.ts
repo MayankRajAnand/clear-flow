@@ -1,5 +1,5 @@
 /**
- * Markdown parser for turning raw LLM answers into structured sections, masked text, inline UI tokens, and file citations.
+ * markdown-parser.ts turns raw AI answers into structured sections, masked text, inline UI tokens, and file citations.
  *
  * How the pipeline works:
  * 1. `segment(markdown)` splits the answer into high-level stages (from headings) and blocks (paragraphs, lists, tables, code fences).
@@ -8,7 +8,7 @@
  * 3. `inlines(fragment, masked, resolve)` restores a masked fragment into typed `Inline[]` tokens (`text`, `bold`, `code`, `link`) for rendering.
  * 4. `parseTarget(target, cwd)` converts a link target (e.g. `src/run.ts:3` or `file://...#L4`) into a clean `{ path, line }` location.
  */
-import type { Inline, Loc } from './flow-types.ts';
+import type { Inline, Loc } from '../flow-types.ts';
 
 export interface Block {
   /** Index of the section this block belongs to. */
@@ -238,6 +238,11 @@ export function inlines(fragment: string, masked: Masked, resolve: (index: numbe
  * Returns `undefined` for anchors (`#section`), external URLs (`https://...`), or invalid paths without touching the filesystem.
  */
 export function parseTarget(target: string, cwd: string): Loc | undefined {
+  return parseCitation(target, cwd)?.loc;
+}
+
+/** Preserves whether the citation explicitly supplied a line, including line 1. */
+export function parseCitation(target: string, cwd: string): { loc: Loc; hasLine: boolean } | undefined {
   let path = target.trim();
   if (path.startsWith('<') && path.endsWith('>')) path = path.slice(1, -1);
   if (path.startsWith('#')) return undefined;
@@ -260,11 +265,21 @@ export function parseTarget(target: string, cwd: string): Loc | undefined {
   } catch {
     // An unescaped percent sign can be part of a literal filename.
   }
+  path = path.replace(/\\/g, '/');
   if (!path || path.includes('\0')) return undefined;
   if (!path.startsWith('/') && !/^[a-z]:\//i.test(path)) {
     const root = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
     if (!root && !cwd.startsWith('/')) return undefined;
     path = `${root}/${path.replace(/^\.\//, '')}`;
   }
-  return { path, line };
+  // Normalize before callers check trusted roots, so `..` cannot bypass a prefix check.
+  const root = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+|\/)/i)?.[0];
+  if (!root) return undefined;
+  const parts: string[] = [];
+  for (const part of path.slice(root.length).split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  const normalized = parts.length && !root.endsWith('/') ? `${root}/` : root;
+  return { loc: { path: normalized + parts.join('/'), line }, hasLine: suffix !== null };
 }

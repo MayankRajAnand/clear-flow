@@ -1,4 +1,4 @@
-// Pure syntactic classifier separating executable source files from config, documentation, data, and binary assets.
+// is-code-file.ts classifies paths as source files or non-code files such as config, docs, and assets.
 // Non-code files are excluded from LSP symbol queries and stay in `model.notCode` unless connected to a code node in the flow.
 // In short: given a file path, `isCodeFile()` tells the graph builder whether to treat it as a code node or a non-code asset.
 

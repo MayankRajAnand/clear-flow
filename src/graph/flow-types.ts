@@ -1,4 +1,4 @@
-// Pure data contracts shared across the hook adapter, graph builder, layout engine, extension host, and webview.
+// flow-types.ts defines data contracts shared across the hook adapter, graph builder, layout engine, extension host, and webview.
 // Zero VS Code or Node runtime dependencies.
 // Defines the shape of captured AI turns (`TurnLog`), parsed inline UI tokens (`Inline`), graph nodes/edges (`FlowModel`), and language-server symbols (`Decl`, `CodeIntel`).
 
