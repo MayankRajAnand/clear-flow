@@ -1,3 +1,4 @@
+// Bundles the extension host, webview, and standalone agent hook for VS Code.
 import * as esbuild from 'esbuild';
 
 const production = process.argv.includes('--production');
@@ -34,21 +35,32 @@ const webviewConfig = {
   logLevel: 'info',
 };
 
+/** @type {import('esbuild').BuildOptions} */
+const hookConfig = {
+  entryPoints: ['src/hooks/capture-turn.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node20',
+  format: 'cjs',
+  outfile: 'dist/hook-capture.cjs',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+};
+
+// Build the hook independently while the host and webview are still under development.
+const targets = process.argv.includes('--hook') ? [hookConfig] : [extensionConfig, webviewConfig, hookConfig];
+
+// Use the same targets for the watch and one-time build paths.
 async function main() {
   if (watch) {
-    const [extCtx, webCtx] = await Promise.all([
-      esbuild.context(extensionConfig),
-      esbuild.context(webviewConfig),
-    ]);
-    await Promise.all([extCtx.watch(), webCtx.watch()]);
-    console.log('[build] watching extension and webview...');
+    const contexts = await Promise.all(targets.map((config) => esbuild.context(config)));
+    await Promise.all(contexts.map((context) => context.watch()));
+    console.log('[build] watching source files...');
     return;
   }
 
-  await Promise.all([
-    esbuild.build(extensionConfig),
-    esbuild.build(webviewConfig),
-  ]);
+  await Promise.all(targets.map((config) => esbuild.build(config)));
 }
 
 main().catch((err) => {
