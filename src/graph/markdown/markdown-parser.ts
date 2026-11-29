@@ -238,6 +238,11 @@ export function inlines(fragment: string, masked: Masked, resolve: (index: numbe
   return tokens;
 }
 
+/** Canonicalizes slashes, trailing separators, and Windows drive letters for cross-platform path matching. */
+export function normalizeFsPath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/(?<=[^/:])\/+$/, '').replace(/^[a-z]:/i, (drive) => drive.toUpperCase());
+}
+
 /**
  * Parses a link target string (like `src/a.ts:12:3`, `file.ts#L7-L9`, or `file:///...`) into a local `{ path, line }` citation.
  * Returns `undefined` for anchors (`#section`), external URLs (`https://...`), or invalid paths without touching the filesystem.
@@ -258,10 +263,9 @@ export function parseCitation(target: string, cwd: string): { loc: Loc; hasLine:
   if (!Number.isSafeInteger(line) || line < 1) return undefined;
 
   path = path.replace(/\\/g, '/');
-  if (/^file:\/\//i.test(path)) {
-    // Convert file URLs to paths, keeping drive letters and network share names.
-    path = path.slice(7).replace(/^localhost(?=\/)/i, '').replace(/^\/(?=[a-z]:\/)/i, '');
-    if (path && !path.startsWith('/') && !/^[a-z]:\//i.test(path)) path = `//${path}`;
+  const isFileUrl = /^file:\/\//i.test(path);
+  if (isFileUrl) {
+    path = path.slice(7).replace(/^localhost(?=\/)/i, '');
   } else if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) {
     return undefined;
   }
@@ -271,6 +275,11 @@ export function parseCitation(target: string, cwd: string): { loc: Loc; hasLine:
     // An unescaped percent sign can be part of a literal filename.
   }
   path = path.replace(/\\/g, '/');
+  if (isFileUrl) {
+    // Convert file URLs to paths after decoding (e.g. VS Code's `file:///c%3A/...`), keeping drive and UNC roots.
+    path = path.replace(/^\/(?=[a-z]:\/)/i, '');
+    if (path && !path.startsWith('/') && !/^[a-z]:\//i.test(path)) path = `//${path}`;
+  }
   if (!path || path.includes('\0')) return undefined;
   if (!path.startsWith('/') && !/^[a-z]:\//i.test(path)) {
     const root = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -278,13 +287,60 @@ export function parseCitation(target: string, cwd: string): { loc: Loc; hasLine:
     path = `${root}/${path.replace(/^\.\//, '')}`;
   }
   // Normalize before callers check trusted roots, so `..` cannot bypass a prefix check.
-  const root = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+|\/)/i)?.[0];
-  if (!root) return undefined;
+  const rawRoot = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+|\/)/i)?.[0];
+  if (!rawRoot) return undefined;
+  const root = rawRoot.replace(/^[a-z]:/i, (drive) => drive.toUpperCase());
   const parts: string[] = [];
-  for (const part of path.slice(root.length).split('/')) {
+  for (const part of path.slice(rawRoot.length).split('/')) {
     if (part === '..') parts.pop();
     else if (part && part !== '.') parts.push(part);
   }
   const normalized = parts.length && !root.endsWith('/') ? `${root}/` : root;
   return { loc: { path: normalized + parts.join('/'), line }, hasLine: suffix !== null };
+}
+
+/** Nests an answer under a session question and preserves the original cwd of rewritten citations. */
+export function nestSessionAnswer(markdown: string, sourceCwd?: string): string {
+  const lines = markdown.split(/\r\n?|\n/);
+  const sections: string[] = [];
+  let start = 0;
+
+  /** Demotes headings and converts local citations to absolute paths when the session cwd changes. */
+  const prose = (end: number) => {
+    const nested = lines.slice(start, end).map((line) => {
+      const quote = line.match(QUOTE)?.[0] ?? '';
+      const body = line.slice(quote.length).replace(HEADING, (_, hashes: string, title: string) =>
+        `${'#'.repeat(Math.min(6, hashes.length + 2))} ${title}`);
+      return quote + body;
+    }).join('\n');
+    if (!sourceCwd) return nested;
+
+    const codes: string[] = [];
+    /** Restores untouched inline code in link labels, paths and the surrounding text. */
+    const restore = (fragment: string) => fragment.replace(/\u0001(\d+)\u0001/g, (token, index) => codes[Number(index)] ?? token);
+    const rewritten = nested.replace(CODE_SPAN, (code) => `\u0001${codes.push(code) - 1}\u0001`)
+      .replace(LINK, (link, label: string, target: string) => {
+        const citation = parseCitation(restore(target), sourceCwd);
+        if (!citation) return link;
+        const { loc, hasLine } = citation;
+        const absolute = encodeURI(loc.path).replace(/[?#]/g, (char) => encodeURIComponent(char));
+        const offset = link.indexOf(target, label.length + 3);
+        return `${link.slice(0, offset)}<${absolute}${hasLine ? `#L${loc.line}` : ''}>${link.slice(offset + target.length)}`;
+      });
+    return restore(rewritten);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const opener = lines[i].replace(QUOTE, '').match(FENCE)?.[1];
+    if (!opener) continue;
+    const end = fenceEnd(lines, i, opener);
+    if (i > start) sections.push(prose(i));
+    sections.push(lines.slice(i, end + 1).join('\n'));
+    // An incomplete sample can otherwise swallow the next question's heading.
+    if (end === lines.length) sections.push(`${QUOTE.test(lines[i]) ? '> ' : ''}${opener}`);
+    i = end;
+    start = end + 1;
+  }
+  if (start < lines.length) sections.push(prose(lines.length));
+  return sections.join('\n');
 }

@@ -1,7 +1,7 @@
 // markdown-parser.test.ts verifies answer segmentation, inline Markdown, and file citations.
 
 import { describe, expect, it } from 'vitest';
-import { inlines, mask, parseTarget, segment, splitFlowArrows } from './markdown-parser.ts';
+import { inlines, mask, nestSessionAnswer, normalizeFsPath, parseTarget, segment, splitFlowArrows } from './markdown-parser.ts';
 
 describe('splitFlowArrows', () => {
   it('splits flow arrows in prose and keeps operators and masked Markdown intact', () => {
@@ -113,8 +113,11 @@ describe('parseTarget', () => {
     ['<src/my file.ts>', '/work/src/my file.ts', 1],
     ['file:///work/my%20file.ts#L4', '/work/my file.ts', 4],
     ['file:///C:/work/a.ts:9', 'C:/work/a.ts', 9],
+    ['file:///c%3A/work/my%20file.ts#L10', 'C:/work/my file.ts', 10],
+    ['file://localhost/c%3a/work/a.ts:9', 'C:/work/a.ts', 9],
     ['file://server/share/src/../a.ts#L1', '//server/share/a.ts', 1],
     [String.raw`C:\work\a.ts:7`, 'C:/work/a.ts', 7],
+    [String.raw`c:\work\a.ts:7`, 'C:/work/a.ts', 7],
     ['docs/50%.md', '/work/docs/50%.md', 1],
     ['src/a%23L5.ts', '/work/src/a#L5.ts', 1],
   ])('reads %s as a local citation', (target, path, line) => {
@@ -127,7 +130,36 @@ describe('parseTarget', () => {
     },
   );
 
-  it('normalizes Windows cwd separators for a relative citation', () => {
+  it('normalizes Windows cwd separators and drive casing for a relative citation', () => {
     expect(parseTarget(String.raw`src\a.ts`, 'C:\\work\\')).toEqual({ path: 'C:/work/src/a.ts', line: 1 });
+    expect(parseTarget(String.raw`src\a.ts`, 'c:\\work\\')).toEqual({ path: 'C:/work/src/a.ts', line: 1 });
+    expect(normalizeFsPath('c:\\work\\repo\\')).toBe('C:/work/repo');
+    expect(normalizeFsPath('c:\\')).toBe('C:/');
+  });
+});
+
+describe('nestSessionAnswer', () => {
+  it('demotes headings, rewrites Windows citations with spaces and #, and closes incomplete fences', () => {
+    const nested = nestSessionAnswer([
+      '# Overview',
+      '> ## Note',
+      'See [`run`](<src\\my file#1.ts:12> "Entry"), [win](src\\other.ts), `[ignored](src/fake.ts)`, and [docs](https://example.com).',
+      '```ts',
+      '# not a heading',
+    ].join('\r\n'), 'c:\\My Repo\\service\\');
+
+    expect(nested).toContain('### Overview\n> #### Note');
+    expect(nested).toContain('`[ignored](src/fake.ts)`');
+    expect(nested).toContain('[docs](https://example.com)');
+    expect(nested.endsWith('```ts\n# not a heading\n```')).toBe(true);
+    const links = mask(nested).links;
+    expect(parseTarget(links[0].target, 'D:\\other')).toEqual({
+      path: 'C:/My Repo/service/src/my file#1.ts',
+      line: 12,
+    });
+    expect(parseTarget(links[1].target, 'D:\\other')).toEqual({
+      path: 'C:/My Repo/service/src/other.ts',
+      line: 1,
+    });
   });
 });

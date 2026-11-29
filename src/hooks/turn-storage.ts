@@ -9,9 +9,9 @@ import { originalPrompt, type TranscriptTurn } from './read-transcript-turns.ts'
 
 // Keep at most the newest 100 files per bucket (completed logs, pending tickets, and eviction receipts).
 const MAX_LOGS = 100;
-const LOG_NAME = /^\d{16}-[a-f\d]{64}\.json$/;
-const PENDING_NAME = /^\d{16}-[a-f\d]{64}-[a-f\d]{64}\.json$/;
-const RECEIPT_NAME = /^\d{16}-[a-f\d]{64}-[a-f\d]{64}\.evicted$/;
+const LOG_NAME = /^\d{16}-[a-f\d]{32}\.json$/;
+const PENDING_NAME = /^\d{16}-[a-f\d]{32}-[a-f\d]{32}\.json$/;
+const RECEIPT_NAME = /^\d{16}-[a-f\d]{32}-[a-f\d]{32}\.evicted$/;
 
 export interface PendingTurn {
   prompt: string;
@@ -20,9 +20,9 @@ export interface PendingTurn {
   turnId?: string;
 }
 
-/** Hashes provider data before using it in any file name. */
+/** Hashes provider data to 128 bits before using it in any file name (stays under Windows MAX_PATH). */
 function digest(...values: (string | number)[]): string {
-  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 32);
 }
 
 /** Gives filenames chronological order, including times within the same second. */

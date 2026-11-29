@@ -258,4 +258,29 @@ describe('agent capture CLI', () => {
     mkdirSync(join(storage, 'directory'));
     await expect(readTranscript(join(storage, 'directory'), 'claude')).resolves.toEqual([]);
   });
+
+  it('strips UTF-8 BOMs from stdin and transcript files and keeps filenames under Windows MAX_PATH', async () => {
+    const transcript = join(storage, 'bom.jsonl');
+    const timestamp = Date.now() - 100;
+    writeFileSync(transcript, `\uFEFF${JSON.stringify({
+      type: 'user', timestamp, message: { content: 'BOM question' },
+    })}\n${JSON.stringify({
+      type: 'assistant', timestamp: timestamp + 5, message: { content: [{ type: 'text', text: 'BOM answer' }] },
+    })}\n`);
+
+    const submitInput = `\uFEFF${JSON.stringify(payload('UserPromptSubmit', { prompt: 'BOM question', timestamp }))}`;
+    await expect(invoke('claude', submitInput)).resolves.toMatchObject({
+      hookSpecificOutput: { additionalContext: LINK_INSTRUCTION },
+    });
+    const pendingNames = readdirSync(join(storage, '.pending'));
+    expect(pendingNames).toHaveLength(1);
+    expect(pendingNames[0].length).toBeLessThanOrEqual(90);
+
+    const stopInput = `\uFEFF${JSON.stringify(payload('Stop', { transcript_path: transcript }))}`;
+    await expect(invoke('claude', stopInput)).resolves.toEqual({});
+    const logNames = readdirSync(storage).filter((name) => name.endsWith('.json'));
+    expect(logNames).toHaveLength(1);
+    expect(logNames[0].length).toBeLessThanOrEqual(60);
+    expect(logs()).toMatchObject([{ prompt: 'BOM question', answer: 'BOM answer' }]);
+  });
 });

@@ -24,7 +24,7 @@ async function readPayload(): Promise<Record<string, unknown>> {
       if (size > MAX_INPUT_BYTES) return {};
       chunks.push(chunk);
     }
-    return asObject(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    return asObject(JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '')));
   } finally {
     clearTimeout(timeout);
   }

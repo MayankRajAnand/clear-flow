@@ -133,7 +133,7 @@ function parseTurns(source: string, provider: AgentProvider): TranscriptTurn[] {
     });
     answer = undefined;
   };
-  for (const line of source.split('\n')) {
+  for (const line of source.replace(/^\uFEFF/, '').split('\n')) {
     let record: unknown;
     try {
       record = JSON.parse(line);
@@ -158,7 +158,7 @@ function parseTurns(source: string, provider: AgentProvider): TranscriptTurn[] {
 /** Reads a bounded tail of a regular file so large sessions and special files stay off the hook's hot path. */
 export async function readTranscript(path: string, provider: AgentProvider): Promise<TranscriptTurn[]> {
   try {
-    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size === 0) return [];
