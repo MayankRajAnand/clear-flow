@@ -930,6 +930,22 @@ const EMPTY_COPY: Record<Exclude<EmptyStateInfo['reason'], 'idle'>, { title: str
   },
 };
 
+/** Clear Flow mark, drawn inline because the webview's CSP blocks external images. */
+function Brand() {
+  return (
+    <div className="brand">
+      <svg viewBox="0 0 16 16" width="20" height="20" fill="none" aria-hidden="true">
+        <path d="M6 8h2.2M8.2 8V4.6a.6.6 0 0 1 .6-.6H10M8.2 8v3.4a.6.6 0 0 0 .6.6H10" stroke="#5BC8F5" strokeWidth="1.2" strokeLinecap="round" />
+        <rect x="1" y="5.5" width="5" height="5" rx="1.4" fill="#2FD6A0" />
+        <path d="m2.4 8.1 1.1 1.1 2-2.2" stroke="#fff" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="10" y="2" width="5" height="4" rx="1.2" fill="#38BDF8" />
+        <rect x="10" y="10" width="5" height="4" rx="1.2" fill="#7C6CF2" />
+      </svg>
+      <span>Clear Flow</span>
+    </div>
+  );
+}
+
 /** Explains why no diagram is open yet and what the user should do next. */
 function EmptyState({ info }: { info?: EmptyStateInfo }) {
   const copy = info && info.reason !== 'idle' ? EMPTY_COPY[info.reason] : undefined;
@@ -937,6 +953,7 @@ function EmptyState({ info }: { info?: EmptyStateInfo }) {
   return (
     <div className="empty-state">
       <div className="empty-card">
+        <Brand />
         <h2>{copy?.title ?? (info?.agent ? `No ${info.agent} Flows Yet` : 'Ready to Visualize Code Flow')}</h2>
         <p>{copy?.body ?? `Ask ${info?.agent ?? 'GitHub Copilot, Claude Code, or Codex'} a question about your code.`}</p>
         {!copy && Boolean(info?.steps.length) && (

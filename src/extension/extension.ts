@@ -1769,6 +1769,7 @@ function show(tabKey: string, ctx: vscode.ExtensionContext): PanelTab {
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
     { enableScripts: true, localResourceRoots: [dist], retainContextWhenHidden: true },
   );
+  webviewPanel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'media', 'tab-icon.svg');
   const tab: PanelTab = { tabKey, panel: webviewPanel };
   panels.set(tabKey, tab);
   activeTabKey = tabKey;
