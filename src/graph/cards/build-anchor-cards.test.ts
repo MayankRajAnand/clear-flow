@@ -171,4 +171,16 @@ describe('buildCards', () => {
     });
     expect(model.nodes[0].bullets[0].text.map((t) => t.text).join('')).toContain('HomeView combines content state');
   });
+
+  it('resolves file-level links using inline code symbol hints and connects bullets across bold numbered stages', () => {
+    const model = build([
+      '**1. Bootstrap**',
+      '- [App.ts](src/App.ts) defines `IApplet` contract.',
+      '- [App.ts](src/App.ts) renders via `App.render()`.',
+    ].join('\n'));
+    expect(model.nodes.map(({ title, status, loc }) => [title, status, loc.line])).toEqual([
+      ['IApplet', 'resolved', 60],
+      ['App.render', 'resolved', 10],
+    ]);
+  });
 });

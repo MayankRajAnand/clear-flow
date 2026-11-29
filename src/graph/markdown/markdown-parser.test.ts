@@ -77,6 +77,28 @@ describe('segment', () => {
       ['ordered', '1 — Load'], ['unordered', 'Optional'],
     ]);
   });
+
+  it('promotes standalone bold section headings into stages when no ATX headings are present', () => {
+    const result = segment([
+      'Intro overview.',
+      '',
+      '**1. Bootstrap**',
+      '- [main.jsx](src/main.jsx) starts the app.',
+      '',
+      '**2. Message plane**',
+      '- [bridge.js](src/bridge.js) sends messages.',
+    ].join('\n'));
+    expect(result.stages).toEqual([
+      { title: '', numbered: false },
+      { title: '1. Bootstrap', numbered: true },
+      { title: '2. Message plane', numbered: true },
+    ]);
+    expect(result.blocks.map(({ stage, kind }) => [stage, kind])).toEqual([
+      [0, 'para'],
+      [1, 'unordered'],
+      [2, 'unordered'],
+    ]);
+  });
 });
 
 describe('mask and inlines', () => {

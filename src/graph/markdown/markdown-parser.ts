@@ -27,6 +27,8 @@ export function splitFlowArrows(text: string) {
 
 // Markdown heading, such as "## Introduction". Captures the # marks and the title separately.
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// Standalone bold line, such as "**1. Bootstrap**" or "**Message plane**".
+const BOLD_HEADING = /^ {0,3}(?:\*\*|__)([^\n*_]+?)(?:\*\*|__):?[ \t]*$/;
 // Numbered heading title, such as "1. Analysis", "1) Analysis", or "Step 2".
 const NUMBERED = /^(?:\d+[.)](?:\s|$)|step\s+\d+\b)/i;
 // List item, such as "- Item" or "1. Item". Captures the marker and the item text.
@@ -82,6 +84,21 @@ function stageHeadingLevel(lines: string[]): number {
 export function segment(markdown: string) {
   const lines = markdown.split(/\r\n?|\n/);
   const stageLevel = stageHeadingLevel(lines);
+  let hasAtxHeading = false;
+  let boldHeadingCount = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(QUOTE, '');
+    const fence = line.match(FENCE);
+    if (fence) {
+      i = fenceEnd(lines, i, fence[1]);
+      continue;
+    }
+    if (HEADING.test(line)) hasAtxHeading = true;
+    else if (BOLD_HEADING.test(line) && !LINK.test(line)) boldHeadingCount++;
+    LINK.lastIndex = 0;
+  }
+  const promoteBoldHeadings = !hasAtxHeading && boldHeadingCount >= 2;
+
   const stages = [{ title: '', numbered: false }];
   const blocks: Block[] = [];
   let paragraph: string[] = [];
@@ -96,7 +113,7 @@ export function segment(markdown: string) {
     if (!paragraph.length) return;
     const text = paragraph.join(' ');
     push('para', text);
-    introColon = text.endsWith(':');
+    introColon = text.endsWith(':') || BOLD_HEADING.test(text);
     paragraph = [];
   }
 
@@ -136,6 +153,18 @@ export function segment(markdown: string) {
       inTable = false;
       continue;
     }
+
+    const boldHeading = promoteBoldHeadings ? line.match(BOLD_HEADING) : null;
+    LINK.lastIndex = 0;
+    if (boldHeading && !LINK.test(line)) {
+      flushParagraph();
+      const title = boldHeading[1].trim();
+      stages.push({ title, numbered: NUMBERED.test(title) });
+      introColon = false;
+      inTable = false;
+      continue;
+    }
+    LINK.lastIndex = 0;
 
     if (!line.trim()) {
       flushParagraph();
@@ -196,7 +225,7 @@ export function mask(text: string): Masked {
   const rawCodes: string[] = [];
   const links: Masked['links'] = [];
   // Mask code first so link-like text inside it stays code.
-  const masked = text.replace(CODE_SPAN, (span, _ticks: string, code: string) => {
+  let masked = text.replace(CODE_SPAN, (span, _ticks: string, code: string) => {
     rawCodes.push(span);
     return `\u0001${codes.push(code.trim()) - 1}\u0001`;
   }).replace(LINK, (_, label: string, target: string) => {
@@ -207,6 +236,22 @@ export function mask(text: string): Masked {
     }) - 1;
     return `\u0002${index}\u0002`;
   });
+
+  // When a sentence links a directory (`[controllers/](src/controllers/)`) and names a file inside it in backticks (`\`appController.jsx\``),
+  // pair the backticked filename with the directory so downstream symbol lookup and card resolution can link it.
+  const dirTargets = links.map(({ target }) => target.trim()).filter((t) => t.endsWith('/') && !/^[a-z][a-z\d+.-]*:/i.test(t));
+  if (dirTargets.length === 1) {
+    const dirPrefix = dirTargets[0];
+    masked = masked.replace(/\u0001(\d+)\u0001/g, (token, n) => {
+      const code = codes[Number(n)] ?? '';
+      if (/^[\w.-]+\.[A-Za-z\d]+$/.test(code)) {
+        const idx = links.push({ label: code, target: `${dirPrefix}${code}` }) - 1;
+        return `\u0002${idx}\u0002`;
+      }
+      return token;
+    });
+  }
+
   return { text: masked, codes, links };
 }
 

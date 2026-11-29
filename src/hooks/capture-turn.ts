@@ -74,7 +74,16 @@ async function handleHook(
   const stopped = event === 'Stop' || (provider === 'copilot' && event === 'agentStop');
   if (!submitted && !stopped) return {};
 
-  const sessionId = text(payload.session_id) ?? text(payload.sessionId);
+  // VS Code Copilot Chat also executes .claude/settings.local.json with camelCase sessionId/transcriptPath.
+  // Require snake_case session_id for Claude Code and Codex so Copilot turns never create false Claude tickets.
+  const transcript = text(payload.transcript_path) ?? (provider === 'copilot' ? text(payload.transcriptPath) : undefined);
+  if (provider !== 'copilot' && (payload.session_id === undefined || payload.transcriptPath !== undefined || transcript?.includes('/.copilot/'))) {
+    return {};
+  }
+
+  const sessionId = provider === 'copilot'
+    ? (text(payload.sessionId) ?? text(payload.session_id))
+    : text(payload.session_id);
   const turnId = text(payload.turn_id);
   const timestamp = time(payload.timestamp) ?? Date.now();
   // Phase 1 (Start of turn): save the prompt in .pending/ so the later Stop run can pair it with the answer.
@@ -99,7 +108,6 @@ async function handleHook(
   const scope = sessionKey(provider, sessionId);
   const pending = findPrompt(directory, scope, timestamp, turnId);
   if (!pending) return {};
-  const transcript = text(payload.transcript_path) ?? text(payload.transcriptPath);
   const evicted = evictedTurns(directory, scope);
   const direct = text(payload.last_assistant_message);
   // Use the direct answer if provided; otherwise poll the provider's .jsonl transcript file.
@@ -113,8 +121,8 @@ async function handleHook(
     const log: TurnLog = { prompt, answer: result.answer, cwd, timestamp: startedAt, provider, sessionId };
     if (history.length) log.history = history;
     saveTurn(directory, scope, pending.turn, log);
-    rmSync(pending.path, { force: true });
   }
+  rmSync(pending.path, { force: true });
   return {};
 }
 

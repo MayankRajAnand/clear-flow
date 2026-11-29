@@ -165,19 +165,29 @@ describe('agent capture CLI', () => {
     expect(readdirSync(join(storage, '.pending'))).toEqual([]);
   });
 
-  it('supersedes an aborted Claude prompt and keeps a duplicate Stop from capturing it', async () => {
+  it('supersedes an aborted Claude prompt across sessions and ignores Copilot camelCase payloads on Claude hooks', async () => {
     const timestamp = Date.now() - 100;
-    await invoke('claude', payload('UserPromptSubmit', { prompt: 'Aborted', timestamp }));
-    await invoke('claude', payload('UserPromptSubmit', { prompt: 'Next', timestamp: timestamp + 1 }));
-    await invoke('claude', payload('Stop', { last_assistant_message: 'Done' }));
-    await invoke('claude', payload('Stop', { last_assistant_message: 'Duplicate' }));
+    // VS Code Copilot Chat cross-invoking .claude/settings.local.json with camelCase sessionId must be ignored.
+    await invoke('claude', { hook_event_name: 'UserPromptSubmit', sessionId: 'copilot-sess', prompt: 'From Copilot', timestamp, cwd: '/workspace' });
+    expect(readdirSync(storage)).toEqual([]);
+
+    // Aborted prompt in session A followed by a new prompt in session B must clean up session A's pending ticket.
+    await invoke('claude', payload('UserPromptSubmit', { session_id: 'sess-a', prompt: 'Aborted', timestamp }));
+    await invoke('claude', payload('UserPromptSubmit', { session_id: 'sess-b', prompt: 'Next', timestamp: timestamp + 1 }));
+    expect(readdirSync(join(storage, '.pending'))).toHaveLength(1);
+    await invoke('claude', payload('Stop', { session_id: 'sess-b', last_assistant_message: 'Done' }));
+    await invoke('claude', payload('Stop', { session_id: 'sess-b', last_assistant_message: 'Duplicate' }));
     expect(logs().map(({ prompt }) => prompt)).toEqual(['Next']);
+    expect(readdirSync(join(storage, '.pending'))).toEqual([]);
   });
 
-  it('reads Claude transcript finals without capturing tool results or sidechain text', async () => {
+  it('reads Claude transcript finals without capturing tool results, sidechain text, or interrupted turns', async () => {
     const transcript = join(storage, 'claude.jsonl');
     const timestamp = Date.now() - 100;
     const bytes = (message: object) => ({ ...message, timestamp: new Date(timestamp + 5).toISOString() });
+    eventLine(transcript, bytes({ type: 'user', message: { content: 'Interrupted Q' } }));
+    eventLine(transcript, bytes({ type: 'assistant', message: { content: [{ type: 'text', text: 'Partial' }] } }));
+    eventLine(transcript, bytes({ type: 'user', rowSource: 'harness', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } }));
     eventLine(transcript, bytes({ type: 'user', message: { content: 'Question' } }));
     eventLine(transcript, bytes({ type: 'assistant', message: { content: [{ type: 'text', text: 'Progress' }, { type: 'tool_use' }] } }));
     eventLine(transcript, bytes({ type: 'user', message: { content: [{ type: 'tool_result', content: 'Tool data' }] } }));

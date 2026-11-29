@@ -121,12 +121,17 @@ function cleanChapterTitle(raw: string, fallbackIndex: number): string {
   return stripped || `Part ${fallbackIndex + 1}`;
 }
 
-/** Formats a compact `file:line` subtitle, keeping up to two parent folders when the title is a path. */
+/** Formats a compact `file:line` subtitle, keeping parent folders when the title is a path or the filename is generic (`main`/`index`). */
 const fileSubtitle = (n: FlowNode) => {
-  const base = `${n.loc.path.split('/').pop()}:${n.loc.line}`;
+  const pathParts = n.loc.path.split('/');
+  const fileName = pathParts.pop() ?? n.loc.path;
+  const base = `${fileName}:${n.loc.line}`;
   if (n.title.includes('/')) {
     const parts = n.title.split('/');
     if (parts.length > 1) return `${parts.slice(-3, -1).join('/')}/${base}`;
+  }
+  if (/^(?:main|index)\./i.test(fileName) && pathParts.length > 0) {
+    return `${pathParts.slice(-2).join('/')}/${base}`;
   }
   return base;
 };
@@ -366,7 +371,6 @@ function Card({ data }: NodeProps<Node<CardData, 'card'>>) {
       <SourceLink loc={n.loc} className="title">{breakable(cleanCardTitle(n.title))}</SourceLink>
       <SourceLink loc={n.loc} className="file">{fileSubtitle(n)}</SourceLink>
       {n.status === 'unresolved' && <span className="badge error" title="The answer cites this, but the file or function is not in the source.">Unresolved reference</span>}
-      {n.status === 'site' && <span className="badge">Enclosing function unknown</span>}
       {shown.length > 0 && <ul className="card-bullets">{shown.map((b, i) => <BulletItem key={i} b={b} />)}</ul>}
       {n.bullets.length > VISIBLE_BULLETS && (
         <button
@@ -1175,22 +1179,16 @@ function App() {
     return <EmptyState info={empty} />;
   }
 
-  const gapCount = model.edges.filter((e) => e.kind === 'gap').length;
   const currentStep = activeStep !== null ? steps[activeStep] : undefined;
 
   return (
     <div className="app">
       <header>
-        {loading.active && (
+        {loading.active && isPreview && (
           <div className="build-banner" role="status">
             <span>
               <i className="inline-spinner" /> {loading.title}
             </span>
-            {loading.step === 1 && (
-              <button type="button" className="banner-btn" onClick={() => vscode.postMessage({ type: 'waitLatest' })}>
-                Watch Progress
-              </button>
-            )}
           </div>
         )}
         <div className="header-top">
@@ -1338,20 +1336,6 @@ function App() {
           />
         </ReactFlowProvider>
       )}
-
-      <footer>
-        {model.nodes.length > 0 && model.notCode.length > 0 && (
-          <p className="not-drawn">Config / non-code files referenced: <FileLinks files={model.notCode} /></p>
-        )}
-        {model.nodes.length > 0 && (
-          <div className="legend">
-            <span><i className="swatch edge-verified" />Verified code link ({model.edges.length - gapCount})</span>
-            {gapCount > 0 && <span><i className="swatch edge-gap" />Next flow step ({gapCount})</span>}
-            <span className="legend-hint">Click any <strong>Step N</strong> badge or use <strong>Walkthrough ▶</strong> (←/→ keys) · Right-click to <strong>Explain with AI</strong></span>
-          </div>
-        )}
-        {model.callouts.map((c, i) => <p key={i} className="callout"><strong>{c.lead}</strong> <Text items={c.text} /></p>)}
-      </footer>
       {menu && <ContextMenu menu={menu} onClose={dismissMenu} />}
     </div>
   );

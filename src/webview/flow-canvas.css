@@ -24,9 +24,7 @@ body { overflow-wrap: anywhere; background: var(--bg); color: var(--fg); font: 1
   color: var(--vscode-editor-selectionForeground, var(--fg));
 }
 .app { display: flex; flex-direction: column; height: 100%; }
-header, footer { padding: 10px 16px; flex: none; background: var(--bg); z-index: 5; }
-header { border-bottom: 1px solid var(--line); }
-footer { border-top: 1px solid var(--line); }
+header { padding: 10px 16px; flex: none; background: var(--bg); z-index: 5; border-bottom: 1px solid var(--line); }
 
 /* Header & Clean Minimal Toolbar */
 .header-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -240,11 +238,10 @@ footer { border-top: 1px solid var(--line); }
 .no-graph h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .no-graph p { margin: 6px 0; }
 .no-graph .files { font-family: var(--mono); padding: 8px 10px; background: var(--code-bg); border-radius: 4px; overflow-wrap: anywhere; }
-.no-graph .hint, .not-drawn { color: var(--muted); }
-.not-drawn { margin: 0 0 6px; overflow-wrap: anywhere; }
+.no-graph .hint { color: var(--muted); }
 
 /* Links & Typography */
-.card, .caption, .callout { overflow-wrap: anywhere; min-width: 0; }
+.card, .caption { overflow-wrap: anywhere; min-width: 0; }
 code { font-family: var(--mono); font-size: 0.92em; background: var(--code-bg); padding: 0 3px; border-radius: 3px; }
 pre { font-family: var(--mono); font-size: 11.5px; background: var(--code-bg); padding: 6px 8px; border-radius: 4px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 a { color: var(--link); text-decoration: none; cursor: pointer !important; pointer-events: auto !important; }
@@ -469,13 +466,6 @@ a:hover, a:focus-visible { text-decoration: underline; }
 }
 .ctx-item:hover .ctx-icon, .ctx-item:focus-visible .ctx-icon { color: inherit; }
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--vscode-menu-separatorBackground, var(--line)); }
-
-/* Footer */
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; color: var(--muted); font-size: 12px; }
-.legend-hint { margin-left: auto; font-size: 11.5px; }
-.swatch { display: inline-block; width: 24px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--edge); }
-.swatch.edge-gap { border-top-style: dashed; }
-.callout { margin: 8px 0 0; max-width: 960px; }
 
 /* React Flow theme integration */
 .react-flow {

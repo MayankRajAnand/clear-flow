@@ -71,12 +71,24 @@ export function savePrompt(directory: string, scope: string, turn: PendingTurn) 
   const name = `${stamp(turn.timestamp)}-${scope}-${id}.json`;
   writeAtomic(directory, join(pending, name), JSON.stringify(turn));
   const names = matchingFiles(pending, PENDING_NAME);
-  // Providers without a turn ID have one active prompt. A newer submit supersedes an aborted turn.
+  // Providers without a turn ID have one active prompt. A newer submit supersedes an aborted turn across sessions.
   const stale = turn.turnId === undefined
-    ? names.filter((name) => name.split('-')[1] === scope).slice(0, -1)
+    ? names.filter((existing) => {
+        if (existing === name) return false;
+        const [existingStamp, existingScope] = existing.split('-');
+        if (Number(existingStamp) > turn.timestamp) return false;
+        if (existingScope === scope) return true;
+        if (!turn.provider) return false;
+        try {
+          const parsed = JSON.parse(readFileSync(join(pending, existing), 'utf8')) as PendingTurn;
+          return parsed.provider === turn.provider && parsed.turnId === undefined;
+        } catch {
+          return false;
+        }
+      })
     : [];
-  for (const name of new Set([...stale, ...names.slice(0, -MAX_LOGS)])) {
-    rmSync(join(pending, name), { force: true });
+  for (const old of new Set([...stale, ...names.slice(0, -MAX_LOGS)])) {
+    rmSync(join(pending, old), { force: true });
   }
 }
 
@@ -140,6 +152,20 @@ export function saveTurn(directory: string, scope: string, pending: PendingTurn,
   }
   for (const receipt of matchingFiles(state, RECEIPT_NAME).slice(0, -MAX_LOGS)) {
     rmSync(join(state, receipt), { force: true });
+  }
+  if (log.provider && pending.turnId === undefined) {
+    for (const orphan of matchingFiles(state, PENDING_NAME)) {
+      const [stamp] = orphan.split('-');
+      if (Number(stamp) > pending.timestamp) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(join(state, orphan), 'utf8')) as PendingTurn;
+        if (parsed.provider === log.provider && parsed.turnId === undefined) {
+          rmSync(join(state, orphan), { force: true });
+        }
+      } catch {
+        // Ignore concurrently removed pending files.
+      }
+    }
   }
 }
 

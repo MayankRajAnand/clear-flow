@@ -14,7 +14,7 @@ export function edgeId(from: string, to: string) {
 
 /** Uses the strongest evidence for each pair and fills eligible gaps from Markdown. */
 export function resolveEdges({ model, sequences, dataLines }: CardDraft, env: Env, intel?: CodeIntel): FlowEdge[] {
-  const code = model.nodes.filter((node) => node.status === 'resolved' && node.symbolKind !== 'data');
+  const code = model.nodes.filter((node) => (node.status === 'resolved' || node.status === 'site') && node.symbolKind !== 'data');
   const anchors = new Map(code.map((node) => [node.id, node]));
   const anchorsByFile = new Map<string, FlowNode[]>();
   for (const node of code) {
@@ -42,11 +42,14 @@ export function resolveEdges({ model, sequences, dataLines }: CardDraft, env: En
   function anchorFor(decl: CallableDecl) {
     const exact = anchors.get(decl.id);
     if (exact) return exact;
-    const containing = (anchorsByFile.get(decl.loc.path) ?? []).filter(({ loc, endLine }) =>
+    const inFile = anchorsByFile.get(decl.loc.path) ?? [];
+    const containing = inFile.filter(({ loc, endLine }) =>
       loc.line <= decl.loc.line && decl.loc.line <= (endLine ?? loc.line));
     const named = containing.filter(({ title }) => title === decl.name);
     const candidates = named.length ? named : containing.filter(({ title }) => shortName(title) === shortName(decl.name));
-    return candidates.length === 1 ? candidates[0] : undefined;
+    if (candidates.length === 1) return candidates[0];
+    const fileSite = inFile.filter((n) => n.status === 'site' && n.loc.line === 1 && !n.endLine);
+    return containing.length === 0 && fileSite.length === 1 ? fileSite[0] : undefined;
   }
 
   if (intel) {
@@ -55,7 +58,7 @@ export function resolveEdges({ model, sequences, dataLines }: CardDraft, env: En
     }
 
     for (const target of model.nodes) {
-      if (target.status !== 'resolved' || isTypeNode(target)) continue;
+      if ((target.status !== 'resolved' && target.status !== 'site') || isTypeNode(target)) continue;
       const lines = dataLines.get(target.id);
       const ids = lines ? [...lines].map((line) => `${target.loc.path}#${line}`) : [target.id];
       for (const id of ids) {

@@ -32,7 +32,7 @@ import { ensureGitExclude, hasManagedHooks, installRepoHooks, isHookInstalled, r
 const ACTION_LABEL = 'Visualize Code Flow';
 const APPROVED_KEY = 'clearFlow.hooksApproved:';
 const DECLINED_KEY = 'clearFlow.hooksDeclined:';
-const CACHE_VERSION = 8;
+const CACHE_VERSION = 9;
 const MAX_CACHE_FILES = 100;
 const PENDING_TTL_MS = 3 * 60_000;
 
@@ -75,13 +75,16 @@ interface PanelTab {
   isPreview?: boolean;
   activeLogFile?: string;
   provider?: AgentProvider;
+  loading?: LoadingStatus;
   /** Why the tab has no diagram yet, shown until a model arrives. */
   empty?: EmptyStateInfo;
 }
 
+const IDLE_LOADING: LoadingStatus = { active: false, step: 0, totalSteps: 4, title: '', detail: '' };
+
 const panels = new Map<string, PanelTab>();
 let activeTabKey: string | undefined;
-let loadingStatus: LoadingStatus = { active: false, step: 0, totalSteps: 4, title: '', detail: '' };
+let loadingStatus: LoadingStatus = IDLE_LOADING;
 
 /** Returns the focused Clear Flow tab or falls back to the most recently opened tab. */
 const getActiveTab = (): PanelTab | undefined =>
@@ -116,6 +119,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   const showEmpty = async (provider?: AgentProvider) => {
     const tab = show('pending', ctx);
     tab.provider = provider;
+    setTabLoading(tab, IDLE_LOADING);
     await refreshEmpty(tab);
   };
 
@@ -142,9 +146,11 @@ export function activate(ctx: vscode.ExtensionContext) {
   };
 
   const openProviderFlow = async (provider: AgentProvider) => {
-    const pendingQuestion = readActivePendingPrompt(pendingDir, Date.now(), provider);
+    const pendingQuestion = readActivePendingPrompt(pendingDir, Date.now(), provider, logsDir);
     if (pendingQuestion !== undefined) {
-      setLoading({
+      const tab = show('pending', ctx);
+      tab.provider = provider;
+      setTabLoading(tab, {
         active: true,
         step: 1,
         totalSteps: 4,
@@ -152,8 +158,6 @@ export function activate(ctx: vscode.ExtensionContext) {
         detail: 'Clear Flow will verify symbols and build the flow diagram as soon as the response completes.',
         question: pendingQuestion,
       });
-      show('pending', ctx);
-      postLoading();
       return;
     }
     const target = pickDefaultLog(ctx, logsDir, provider);
@@ -454,16 +458,34 @@ function adoptPendingTab(tabKey: string) {
   }
 }
 
-/** Updates the global build progress state and broadcasts it to all open webview panels. */
-function setLoading(next: LoadingStatus) {
-  loadingStatus = next;
-  postLoading();
+/** Updates the loading progress state for a single tab and notifies its webview. */
+function setTabLoading(tab: PanelTab, next: LoadingStatus) {
+  tab.loading = next;
+  postToTab(tab, { type: 'loading', status: next });
 }
 
-/** Sends the current loading progress to every open Clear Flow webview tab. */
-function postLoading() {
+/** Updates the build progress state only on tabs that have no finished graph or belong to the active build. */
+function setLoading(next: LoadingStatus, targetTab?: PanelTab) {
+  loadingStatus = next;
+  if (targetTab) {
+    setTabLoading(targetTab, next);
+    return;
+  }
   for (const tab of panels.values()) {
-    postToTab(tab, { type: 'loading', status: loadingStatus });
+    if (!tab.current || tab.isPreview) {
+      setTabLoading(tab, next);
+    } else if (tab.loading?.active) {
+      setTabLoading(tab, IDLE_LOADING);
+    }
+  }
+}
+
+/** Checks whether `path` is an existing regular file on disk (excluding directories). */
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -488,7 +510,7 @@ export function countCitedCodeFiles(turn: TurnEntry, roots: readonly string[]): 
   for (const prose of [...stages.map(({ title }) => title), ...blocks.map(({ text }) => text)]) {
     for (const { target } of mask(prose).links) {
       const loc = parseTarget(target, turn.cwd);
-      if (loc && isCodeFile(loc.path) && existsSync(loc.path) && roots.some((r) => isInside(loc.path, r))) {
+      if (loc && isCodeFile(loc.path) && isRegularFile(loc.path) && roots.some((r) => isInside(loc.path, r))) {
         files.add(normalizeFsPath(loc.path));
       }
     }
@@ -496,25 +518,56 @@ export function countCitedCodeFiles(turn: TurnEntry, roots: readonly string[]): 
   return files.size;
 }
 
+/** Finds the latest completed turn timestamp for `provider` (or across all providers when omitted). */
+function latestCompletedTurnTimestamp(logsDir: string | undefined, provider?: AgentProvider): number | undefined {
+  if (!logsDir) return undefined;
+  for (const file of listTurnLogs(logsDir)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<TurnLog>;
+      if (provider && parsed.provider !== provider) continue;
+      if (typeof parsed.timestamp === 'number' && Number.isFinite(parsed.timestamp)) {
+        return parsed.timestamp;
+      }
+    } catch {
+      // Ignore unreadable log files.
+    }
+  }
+  return undefined;
+}
+
 /** Reads the newest active pending prompt ticket if it was submitted within `PENDING_TTL_MS`, optionally filtered by provider. */
 export function readActivePendingPrompt(
   pendingDir: string,
   now = Date.now(),
   provider?: AgentProvider,
+  logsDir?: string,
 ): string | undefined {
   if (!existsSync(pendingDir)) return undefined;
   try {
+    const latestCompleted = latestCompletedTurnTimestamp(logsDir, provider);
     const files = readdirSync(pendingDir)
       .filter((f) => PENDING_FILE.test(f))
       .sort();
     for (let i = files.length - 1; i >= 0; i--) {
-      const raw = JSON.parse(readFileSync(join(pendingDir, files[i]), 'utf8')) as {
+      const fullPath = join(pendingDir, files[i]);
+      const raw = JSON.parse(readFileSync(fullPath, 'utf8')) as {
         prompt?: unknown;
         timestamp?: unknown;
         provider?: unknown;
       };
-      if (typeof raw.timestamp === 'number' && now - raw.timestamp > PENDING_TTL_MS) continue;
+      if (typeof raw.timestamp === 'number' && now - raw.timestamp > PENDING_TTL_MS) {
+        rmSync(fullPath, { force: true });
+        continue;
+      }
       if (provider && raw.provider !== provider) continue;
+      const ticketProvider = raw.provider === 'copilot' || raw.provider === 'claude' || raw.provider === 'codex'
+        ? raw.provider
+        : undefined;
+      const providerCompleted = provider ? latestCompleted : latestCompletedTurnTimestamp(logsDir, ticketProvider);
+      if (providerCompleted !== undefined && typeof raw.timestamp === 'number' && raw.timestamp <= providerCompleted) {
+        rmSync(fullPath, { force: true });
+        continue;
+      }
       if (typeof raw.prompt === 'string') return cleanQuestion(originalPrompt(raw.prompt));
     }
     return undefined;
@@ -538,18 +591,20 @@ function watchLogsAndPending(
 
   const checkPending = () => {
     if (inFlightBuilds.size > 0) return;
-    const pendingQuestion = readActivePendingPrompt(pendingDir);
-    if (pendingQuestion !== undefined) {
-      setLoading({
+    const pendingTab = panels.get('pending');
+    const pendingQuestion = readActivePendingPrompt(pendingDir, Date.now(), pendingTab?.provider, logsDir);
+    if (pendingQuestion !== undefined && pendingTab && !pendingTab.current) {
+      const label = pendingTab.provider ? PROVIDER_LABELS[pendingTab.provider] : 'AI agent';
+      setTabLoading(pendingTab, {
         active: true,
         step: 1,
         totalSteps: 4,
-        title: 'Waiting for AI agent to finish answering…',
+        title: `Waiting for ${label} to finish answering…`,
         detail: 'Clear Flow will verify symbols and build the flow diagram as soon as the response completes.',
         question: pendingQuestion,
       });
-    } else if (loadingStatus.active && loadingStatus.step === 1) {
-      setLoading({ active: false, step: 0, totalSteps: 4, title: '', detail: '' });
+    } else {
+      setLoading(IDLE_LOADING);
     }
   };
 
@@ -587,6 +642,7 @@ function watchLogsAndPending(
         existingGroupTab.provider = combinedLog.provider;
         existingGroupTab.panel.title = formatTabTitle(built.question);
         existingGroupTab.isPreview = false;
+        setTabLoading(existingGroupTab, IDLE_LOADING);
         postCurrentModel(existingGroupTab);
       }
 
@@ -909,6 +965,7 @@ async function render(file: string, tabKey: string, cacheDir: string, ctx: vscod
     tab.current = cached;
     tab.panel.title = formatTabTitle(cached.question);
     tab.isPreview = false;
+    setTabLoading(tab, IDLE_LOADING);
     postCurrentModel(tab);
     return;
   }
@@ -922,11 +979,15 @@ async function render(file: string, tabKey: string, cacheDir: string, ctx: vscod
     postCurrentModel(tab);
   });
 
-  if (!built) return;
+  if (!built) {
+    setTabLoading(tab, IDLE_LOADING);
+    return;
+  }
   tab.activeLogFile = file;
   tab.current = built;
   tab.panel.title = formatTabTitle(built.question);
   tab.isPreview = false;
+  setTabLoading(tab, IDLE_LOADING);
   postCurrentModel(tab);
 }
 
@@ -1032,7 +1093,7 @@ export async function workspaceEnv(
   for (const prose of [...stages.map(({ title }) => title), ...blocks.map(({ text }) => text)]) {
     for (const l of mask(prose).links) {
       const loc = parseTarget(l.target, log.cwd);
-      if (loc && isCodeFile(loc.path) && roots.some((r) => isInside(loc.path, r)) && existsSync(loc.path)) {
+      if (loc && isCodeFile(loc.path) && roots.some((r) => isInside(loc.path, r)) && isRegularFile(loc.path)) {
         fileSet.add(normalizeFsPath(loc.path));
       }
     }
@@ -1053,24 +1114,22 @@ export async function workspaceEnv(
     let results = await queryAll();
     const deadline = Date.now() + 3_500;
     // Retry briefly ONLY if zero files in the entire batch returned symbols (cold language server startup).
-    while (results.every((r) => !r.syms?.length) && Date.now() < deadline) {
-      if (reportLoading) {
-        setLoading({
-          active: true,
-          step: 2,
-          totalSteps: 4,
-          title: 'VS Code language server is warming up…',
-          detail: 'Waiting briefly for initial symbol index',
-          question,
-        });
-      }
+    while (reportLoading && results.every((r) => !r.syms?.length) && Date.now() < deadline) {
+      setLoading({
+        active: true,
+        step: 2,
+        totalSteps: 4,
+        title: 'VS Code language server is warming up…',
+        detail: 'Waiting briefly for initial symbol index',
+        question,
+      });
       await new Promise((r) => setTimeout(r, 400));
       results = await queryAll();
     }
 
     for (const { file, syms } of results) {
-      if (!syms?.length) continue;
-      const flat = flattenSymbols(syms);
+      const flat = syms?.length ? flattenSymbols(syms) : extractFallbackSymbols(file);
+      if (!flat.length) continue;
       symbols.set(file, flat);
       for (const d of flat) {
         symbolMeta.set(`${file}#${d.start}`, d.meta);
@@ -1081,7 +1140,7 @@ export async function workspaceEnv(
 
   return {
     env: {
-      exists: (p) => existsSync(p),
+      exists: (p) => isRegularFile(p),
       repoOf: (p) => resolveRepoOf(p, roots),
       symbols: (p) => symbols.get(normalizeFsPath(p)),
       layers: vscode.workspace.getConfiguration('clearFlow').get('layers', {}),
@@ -1129,6 +1188,61 @@ export function mapSymbolKind(k: vscode.SymbolKind): NodeSymbolKind | undefined 
       return 'variable';
     default:
       return undefined;
+  }
+}
+
+const FALLBACK_DECL = /^\s*(?:@[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*)*(?:export\s+(?:default\s+)?)?(?:(?:public|private|protected|internal|abstract|final|static|async|inline|virtual|constexpr)\s+)*(class|struct|interface|function|def|fn|const|let)\s+([A-Za-z_$~][\w$~]*)(?:\s*=\s*(?:async\s*)?(?:\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|\{)|\b)/;
+
+/** Extracts top-level declarations directly from source text when no language server is active for a file (e.g. C++ headers). */
+export function extractFallbackSymbols(filePath: string): DeclWithMeta[] {
+  if (!isRegularFile(filePath)) return [];
+  try {
+    const lines = readFileSync(filePath, 'utf8').split(/\r\n?|\n/);
+    const decls: DeclWithMeta[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(FALLBACK_DECL);
+      if (!m) continue;
+      const [, kw, name] = m;
+      if ((kw === 'const' || kw === 'let') && !/=\s*(?:async\s*)?(?:\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|\{)/.test(lines[i])) continue;
+      if (kw !== 'class' && kw !== 'struct' && kw !== 'interface' && lines[i].trimEnd().endsWith(';') && !lines[i].includes('{')) continue;
+      const isArrowFn = (kw === 'const' || kw === 'let') && /=>/.test(lines[i]);
+      const kind = kw === 'interface'
+        ? vscode.SymbolKind.Interface
+        : kw === 'class' || kw === 'struct'
+          ? vscode.SymbolKind.Class
+          : kw === 'const' || kw === 'let'
+            ? (isArrowFn ? vscode.SymbolKind.Function : vscode.SymbolKind.Variable)
+            : vscode.SymbolKind.Function;
+      const col = Math.max(0, lines[i].indexOf(name));
+      let endLine = Math.min(lines.length, i + 80);
+      let depth = 0;
+      let seenBrace = false;
+      for (let j = i; j < Math.min(lines.length, i + 1500); j++) {
+        for (const ch of lines[j]) {
+          if (ch === '{') {
+            depth++;
+            seenBrace = true;
+          } else if (ch === '}') {
+            depth--;
+          }
+        }
+        if (seenBrace && depth <= 0) {
+          endLine = j + 1;
+          break;
+        }
+      }
+      decls.push({
+        name,
+        start: i + 1,
+        end: Math.max(i + 1, endLine),
+        isType: kind === vscode.SymbolKind.Interface,
+        symbolKind: mapSymbolKind(kind),
+        meta: { kind, selectionPos: new vscode.Position(i, col) },
+      });
+    }
+    return decls;
+  } catch {
+    return [];
   }
 }
 
@@ -1248,7 +1362,7 @@ export async function gatherCodeIntel(
   env: Env,
   symbolMeta: Map<string, SymbolMeta>,
 ): Promise<CodeIntel> {
-  const allResolved = draft.model.nodes.filter((n) => n.status === 'resolved' && existsSync(n.loc.path));
+  const allResolved = draft.model.nodes.filter((n) => (n.status === 'resolved' || n.status === 'site') && isRegularFile(n.loc.path));
   const cards = allResolved.filter((n) => n.symbolKind !== 'data');
   const roots = allSearchRoots(draft.turn);
   const outgoingMap = new Map<string, OutgoingCall[]>();
@@ -1425,9 +1539,24 @@ export async function gatherCodeIntel(
 
   const runtimeTargets = cards
     .filter((target) => !isTypeNode(target))
-    .map((target) => ({ target, name: shortName(target.title) }))
-    .filter(({ name }) => name.length >= 2 && name !== 'constructor')
-    .map(({ target, name }) => ({ target, name, regex: new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g') }));
+    .flatMap((target) => {
+      const names = new Set<string>();
+      const primary = shortName(target.title);
+      if (!primary.includes('/') && !primary.includes('.') && primary.length >= 2 && primary !== 'constructor') {
+        names.add(primary);
+      }
+      if (target.status === 'site') {
+        const stem = basename(target.loc.path).replace(/\.[^.]+$/, '');
+        if (stem.length >= 3 && stem !== 'main' && stem !== 'index') {
+          names.add(stem);
+          for (const decl of env.symbols?.(target.loc.path) ?? []) {
+            const s = shortName(decl.name);
+            if (s.toLowerCase() === stem.toLowerCase()) names.add(s);
+          }
+        }
+      }
+      return [...names].map((name) => ({ target, name, regex: new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g') }));
+    });
 
   // Also track cited data files (both promoted data nodes and unpromoted notCode candidates) for literal filename references.
   const dataTargets: { ids: string[]; baseName: string; regex: RegExp }[] = [];
@@ -1471,7 +1600,7 @@ export async function gatherCodeIntel(
     let maxLine = -1;
     const expandedHolders = holdersInFile.map((h) => ({
       ...h,
-      endLine: h.endLine ?? Math.min(doc.lineCount, h.loc.line + 120),
+      endLine: h.endLine ?? Math.min(doc.lineCount, h.status === 'site' && h.loc.line === 1 ? 400 : h.loc.line + 120),
     }));
     for (const h of expandedHolders) {
       if (isTypeNode(h)) continue;
@@ -1482,11 +1611,9 @@ export async function gatherCodeIntel(
 
     const pairCandidateCount = new Map<string, number>();
     const seenDataPair = new Set<string>();
+    let inImportExportBlock = false;
 
     for (let ln = minLine; ln <= maxLine; ln++) {
-      const holder = referenceHolder(expandedHolders, { path: holderPath, line: ln + 1 });
-      if (!holder) continue;
-
       const text = doc.lineAt(ln).text;
       const trimmed = text.trimStart();
       if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) continue;
@@ -1499,19 +1626,34 @@ export async function gatherCodeIntel(
         : Math.max(slashComment, hashComment);
       const codePart = cutIdx >= 0 ? text.slice(0, cutIdx) : text;
 
-      // Skip import/export statements so top-of-file imports never masquerade as runtime references.
-      if (/^\s*(?:import|export|from\s+\S+\s+import)\b/.test(codePart)) continue;
+      // Skip single-line and multi-line import/export statements so top-of-file imports never masquerade as runtime references.
+      if (inImportExportBlock) {
+        if (/[;}]/.test(codePart) || /\bfrom\s+['"`]/.test(codePart)) inImportExportBlock = false;
+        continue;
+      }
+      if (/^\s*(?:import|export|from\s+\S+\s+import)\b/.test(codePart)) {
+        if (/^\s*(?:import|export)\s*\{[^}]*$/.test(codePart)) inImportExportBlock = true;
+        continue;
+      }
+
+      const holder = referenceHolder(expandedHolders, { path: holderPath, line: ln + 1 });
+      if (!holder) continue;
+
+      // Blank out string literal contents while preserving column offsets so quoted strings never match as symbol identifiers.
+      const unquotedCode = codePart.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, (str) => ' '.repeat(str.length));
 
       for (const { target, name, regex } of runtimeTargets) {
         if (target.id === holder.id) continue;
         const pairKey = `${holder.id}->${target.id}`;
         if (directConnected.has(pairKey)) continue;
         const count = pairCandidateCount.get(pairKey) ?? 0;
-        if (count >= 2 || !codePart.includes(name)) continue;
+        if (count >= 2 || !unquotedCode.includes(name)) continue;
 
         regex.lastIndex = 0;
-        const m = regex.exec(codePart);
+        const m = regex.exec(unquotedCode);
         if (m) {
+          const before = unquotedCode.slice(0, m.index);
+          if (holderPath !== target.loc.path && /\b(?:this|super)\s*\.\s*$/.test(before)) continue;
           pairCandidateCount.set(pairKey, count + 1);
           candidates.push({
             target,
@@ -1538,6 +1680,15 @@ export async function gatherCodeIntel(
     }
   }));
 
+  // Count how many distinct target cards share each identifier name (case-insensitive) for barrel/fallback disambiguation.
+  const targetCardsByName = new Map<string, Set<string>>();
+  for (const { target, name } of runtimeTargets) {
+    const key = name.toLowerCase();
+    const set = targetCardsByName.get(key) ?? new Set<string>();
+    set.add(target.id);
+    targetCardsByName.set(key, set);
+  }
+
   const verifiedPairs = new Set<string>();
   await mapPool(candidates, LSP_CONCURRENCY, async (cand) => {
     const pairKey = `${cand.holder.id}->${cand.target.id}`;
@@ -1549,20 +1700,28 @@ export async function gatherCodeIntel(
         doc.uri,
         new vscode.Position(cand.lineIdx, cand.colIdx),
       ).then((r) => r ?? [], () => []);
+      const uniqueTargetName = cand.targetName.length >= 6
+        && !/^(?:initialize|init|render|main|constructor)$/i.test(cand.targetName)
+        && (targetCardsByName.get(cand.targetName.toLowerCase())?.size ?? 0) === 1
+        && cand.holderPath !== cand.target.loc.path;
       const matchesTarget = defs.some((d) => {
         const uri = 'targetUri' in d ? d.targetUri : d.uri;
         const range = 'targetUri' in d ? (d.targetSelectionRange ?? d.targetRange) : d.range;
         const defPath = normalizeFsPath(uri.fsPath);
         const defLine = range.start.line + 1;
         if (defPath === cand.target.loc.path) {
+          if (cand.target.status === 'site' && cand.target.loc.line === 1 && !cand.target.endLine) return true;
           const sameFileNameCount = sameNameCountInFile.get(`${cand.target.loc.path}::${cand.targetName}`) ?? 1;
           if (sameFileNameCount > 1) {
             return cand.target.loc.line <= defLine && defLine <= (cand.target.endLine ?? cand.target.loc.line);
           }
           return true;
         }
-        return basename(defPath).startsWith(cand.targetName);
-      });
+        if (uniqueTargetName && /^index\.[^.]+$/i.test(basename(defPath)) && isInside(cand.target.loc.path, dirname(defPath))) {
+          return true;
+        }
+        return basename(defPath).toLowerCase().startsWith(cand.targetName.toLowerCase());
+      }) || (defs.length === 0 && uniqueTargetName);
       if (matchesTarget && !verifiedPairs.has(pairKey)) {
         verifiedPairs.add(pairKey);
         refMap.get(cand.target.id)!.push({ path: cand.holderPath, line: cand.lineIdx + 1, label: cand.refLabel });
@@ -1793,9 +1952,10 @@ function show(tabKey: string, ctx: vscode.ExtensionContext): PanelTab {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'ready') {
       postCurrentModel(tab);
-      postToTab(tab, { type: 'loading', status: loadingStatus });
+      const status = tab.current && !tab.isPreview ? IDLE_LOADING : (tab.loading ?? IDLE_LOADING);
+      postToTab(tab, { type: 'loading', status });
       if (!tab.current && tab.empty) postToTab(tab, { type: 'empty', state: tab.empty });
-    } else if (msg.type === 'waitLatest' && loadingStatus.active && loadingStatus.step === 1) {
+    } else if (msg.type === 'waitLatest' && (tab.loading?.active || loadingStatus.active)) {
       await vscode.commands.executeCommand('clearFlow.openFlow');
     } else if (msg.type === 'setupHooks' || msg.type === 'selectTurn') {
       await vscode.commands.executeCommand(`clearFlow.${msg.type}`);
@@ -1831,7 +1991,7 @@ export async function openLoc(loc: Loc) {
       `Clear Flow: ${loc.path} is outside the workspace. Add its repository to "clearFlow.extraRoots" (in a trusted workspace) to open it.`,
     );
   }
-  if (!existsSync(loc.path)) {
+  if (!isRegularFile(loc.path)) {
     return void vscode.window.showWarningMessage(`Clear Flow: ${loc.path} no longer exists.`);
   }
   const line = Math.max(0, loc.line - 1);

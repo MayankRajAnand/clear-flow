@@ -84,7 +84,11 @@ function claudeMessage(record: Record<string, unknown>): Message | undefined {
   const blocks: unknown[] = Array.isArray(message.content) ? message.content : [];
   const timestamp = time(record.timestamp);
   if (record.type === 'user' && !record.toolUseResult && !blocks.some((block) => asObject(block).type === 'tool_result')) {
-    return { role: 'user', text: blockText(message.content), timestamp };
+    const userText = blockText(message.content);
+    if (record.rowSource === 'harness' || userText?.startsWith('[Request interrupted by user')) {
+      return { role: 'discard' };
+    }
+    return { role: 'user', text: userText, timestamp };
   }
   if (record.type === 'assistant') {
     const usingTool = message.stop_reason === 'tool_use' || blocks.some((block) => asObject(block).type === 'tool_use');
