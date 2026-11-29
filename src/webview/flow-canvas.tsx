@@ -14,9 +14,10 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './flow-canvas.css';
-import { CARD_WIDTH, EDGE_LABEL_HEIGHT, layoutHorizontal, type Box, type Route } from '../graph/layout/horizontal-layout.ts';
+import { CARD_WIDTH, EDGE_LABEL_HEIGHT, layoutHorizontal, type Route } from '../graph/layout/horizontal-layout.ts';
 import type { Bullet, FlowEdge, FlowModel, FlowNode, Inline, Loc } from '../graph/flow-types.ts';
 
+import { walkthroughViewport } from './walkthrough-viewport.ts';
 import type { ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from './messages.ts';
 
 declare function acquireVsCodeApi(): { postMessage(msg: WebviewMessage): void };
@@ -586,16 +587,6 @@ function viewportDuration(duration: number) {
   return reduceMotion ? 0 : duration;
 }
 
-/** Computes the smallest bounding box that encloses all given card boxes. */
-function boundsOfBoxes(boxes: Box[]): Box | undefined {
-  if (!boxes.length) return undefined;
-  const minX = Math.min(...boxes.map((b) => b.x));
-  const minY = Math.min(...boxes.map((b) => b.y));
-  const maxX = Math.max(...boxes.map((b) => b.x + b.w));
-  const maxY = Math.max(...boxes.map((b) => b.y + b.h));
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-}
-
 /** Hosts the React Flow canvas, measures real card heights, runs `layoutHorizontal`, and manages hover/walkthrough framing. */
 function Diagram({
   model,
@@ -762,7 +753,8 @@ function Diagram({
         const key = `card:${c.id}`;
         const h = Math.round(c.dimensions.height);
         if (prev[key] === undefined || Math.abs(prev[key] - h) > 1) {
-          next = { ...next, [key]: h };
+          if (next === prev) next = { ...prev };
+          next[key] = h;
         }
       }
       return next;
@@ -820,27 +812,9 @@ function Diagram({
     if (!nodeBox) return;
 
     fullGraphViewport.current ??= getViewport();
-    const { width: vw, height: vh } = size;
-    const pad = Math.min(64, vw / 8, vh / 8);
-
-    const focusIds = st.fromNode && L.cards[st.fromNode.id] ? [st.fromNode.id, st.node.id] : [st.node.id];
-    const pairBounds = boundsOfBoxes(focusIds.map((id) => L.cards[id]).filter((b): b is Box => Boolean(b))) ?? nodeBox;
-
-    const fitPairZoom = Math.min(
-      0.95,
-      (vw - pad * 2) / Math.max(1, pairBounds.w),
-      (vh - pad * 2) / Math.max(1, pairBounds.h),
-    );
-
-    // Use the target alone when the pair needs too much zoom out.
-    const targetBounds = fitPairZoom >= 0.56 ? pairBounds : nodeBox;
-    const zoom = fitPairZoom >= 0.56
-      ? fitPairZoom
-      : Math.max(0.18, Math.min(0.92, (vw - pad * 2) / nodeBox.w, (vh - pad * 2) / nodeBox.h));
-
-    const centerX = targetBounds.x + targetBounds.w / 2;
-    const centerY = targetBounds.y + targetBounds.h / 2;
-    void setViewport({ x: vw / 2 - centerX * zoom, y: vh / 2 - centerY * zoom, zoom }, { duration: viewportDuration(280) });
+    const callerBox = st.fromNode ? L.cards[st.fromNode.id] : undefined;
+    const viewport = walkthroughViewport(size, nodeBox, callerBox);
+    void setViewport(viewport, { duration: viewportDuration(280) });
   }, [activeStep, steps, ready, viewportReady, size, L.cards, getViewport, setViewport]);
 
   const clearHover = useCallback(() => {
@@ -937,11 +911,15 @@ function App() {
   const { model, activeFile, isPreview } = current ?? {};
   const [loading, setLoading] = useState<LoadingStatus>({ active: false, step: 0, totalSteps: 4, title: '', detail: '' });
   const [menu, setMenu] = useState<MenuState>();
-  const [selectedStep, setSelectedStep] = useState<{ file?: string; index: number }>();
-  const activeStep = selectedStep && selectedStep.file === activeFile ? selectedStep.index : null;
+  // Keep the selected card across verified model updates, even if its step number changes.
+  const [selection, setSelection] = useState<{ file?: string; nodeId: string }>();
+  const selectedIndex = selection && model ? model.nodes.findIndex((node) => node.id === selection.nodeId) : -1;
+  const activeStep = selectedIndex >= 0 ? selectedIndex : null;
+  /** Translate a step button's index into the card's stable identifier. */
   const setActiveStep = useCallback((index: number | null) => {
-    setSelectedStep(index === null ? undefined : { file: activeFile, index });
-  }, [activeFile]);
+    const node = index === null ? undefined : model?.nodes[index];
+    setSelection(node ? { file: activeFile, nodeId: node.id } : undefined);
+  }, [model, activeFile]);
   const [copiedMermaid, setCopiedMermaid] = useState(false);
 
   const openMenu = useCallback((e: React.MouseEvent, target: ExplainTarget) => {
@@ -1052,7 +1030,7 @@ function App() {
       const ch = stageToChapter.get(node.stage);
       const prevNode = idx > 0 ? model.nodes[idx - 1] : undefined;
       const fromNode = primaryEdge ? nodeById.get(primaryEdge.from) : undefined;
-      const fromCh = fromNode ? stageToChapter.get(fromNode.stage) : (prevNode ? stageToChapter.get(prevNode.stage) : undefined);
+      const fromCh = fromNode ? stageToChapter.get(fromNode.stage) : undefined;
       const isNewChapter = chapList.length >= 2 && Boolean(ch && (!prevNode || prevNode.stage !== node.stage));
 
       return {
@@ -1084,7 +1062,8 @@ function App() {
       if (data?.type === 'loading') setLoading(data.status);
       if (data?.type === 'model') {
         setCurrent(data);
-        setSelectedStep((step) => step?.file === data.activeFile ? step : undefined);
+        setSelection((step) => step && !data.isPreview && step.file === data.activeFile
+          && data.model.nodes.some((node) => node.id === step.nodeId) ? step : undefined);
         setMenu(undefined);
       }
     };
@@ -1188,6 +1167,8 @@ function App() {
                 <span className="wt-step-pill" aria-live="polite">
                   Step {currentStep.stepNumber} of {steps.length}
                 </span>
+                <strong>{cleanCardTitle(currentStep.node.title)}</strong>
+                <SourceLink loc={currentStep.node.loc} className="wt-node-file">{fileSubtitle(currentStep.node)}</SourceLink>
                 {currentStep.chapterTitle && (
                   <span className="wt-chapter-badge">
                     {chapters.length > 1 && currentStep.chapterNum
@@ -1240,7 +1221,6 @@ function App() {
                     <SourceLink loc={currentStep.node.loc} className="wt-node-to">
                       {cleanCardTitle(currentStep.node.title)}
                     </SourceLink>
-                    <span className="wt-node-file">({fileSubtitle(currentStep.node)})</span>
                   </>
                 ) : (
                   <>
@@ -1248,7 +1228,6 @@ function App() {
                     <SourceLink loc={currentStep.node.loc} className="wt-node-to">
                       {cleanCardTitle(currentStep.node.title)}
                     </SourceLink>
-                    <span className="wt-node-file">({fileSubtitle(currentStep.node)})</span>
                   </>
                 )}
               </div>

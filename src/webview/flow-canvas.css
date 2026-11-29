@@ -488,5 +488,5 @@ button:disabled { cursor: default; }
 @media (max-width: 400px) {
   .header-title-wrap { min-width: 100%; }
   .walkthrough-banner { padding-inline: 8px; }
-  .step-nav-btn { min-width: 0; padding-inline: 8px; }
+  .step-nav-btn { min-width: 64px; padding-inline: 6px; }
 }
