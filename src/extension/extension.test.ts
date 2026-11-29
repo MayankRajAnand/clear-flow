@@ -710,6 +710,98 @@ describe('3-phase parallel gatherCodeIntel & Windows path normalization', () => 
     expect(classifyReferenceLine('register(onReady)', 'onReady', 9, 'function')).toBe('registers callback');
     expect(classifyReferenceLine('return DEFAULT_CONFIG;', 'DEFAULT_CONFIG', 7, 'variable')).toBe('uses');
   });
+
+  it('builds a connected graph for Claude-style bold sections, file links, directory + inline filename links, and C++ fallback symbols', async () => {
+    const webDir = join(temp, 'src/web');
+    const ctrlDir = join(temp, 'src/web/controllers');
+    const nativeDir = join(temp, 'src/native');
+    mkdirSync(ctrlDir, { recursive: true });
+    mkdirSync(nativeDir, { recursive: true });
+
+    const mainPath = join(webDir, 'main.jsx');
+    const appletPath = join(webDir, 'appsUIApplet.js');
+    const ctrlPath = join(ctrlDir, 'appsLoadController.jsx');
+    const headerPath = join(nativeDir, 'ProductsAppBLManager.h');
+
+    const mainLines = [
+      'export function initialize() {',
+      '  AppsUIApplet.init();',
+      '  AppsLoadController.init();',
+      '}',
+    ];
+    const appletLines = [
+      'export class AppsUIApplet {',
+      '  static init() {',
+      '    AppsLoadController.start();',
+      '  }',
+      '  addMessageListener() {}',
+      '}',
+    ];
+    const ctrlLines = [
+      'export class AppsLoadController {',
+      '  static init() {}',
+      '  static start() {}',
+      '}',
+    ];
+    const headerLines = [
+      '#pragma once',
+      'class ProductsAppBLManager : public ProcessMessageManager {',
+      '  void initialize();',
+      '};',
+    ];
+
+    writeFileSync(mainPath, mainLines.join('\n'));
+    writeFileSync(appletPath, appletLines.join('\n'));
+    writeFileSync(ctrlPath, ctrlLines.join('\n'));
+    writeFileSync(headerPath, headerLines.join('\n'));
+
+    mockState.openTextDocumentHandler.mockImplementation(async (uri) => {
+      const p = normalizeFsPath(uri.fsPath);
+      if (p === normalizeFsPath(mainPath)) return makeTextDocument(uri.fsPath, mainLines);
+      if (p === normalizeFsPath(appletPath)) return makeTextDocument(uri.fsPath, appletLines);
+      if (p === normalizeFsPath(ctrlPath)) return makeTextDocument(uri.fsPath, ctrlLines);
+      if (p === normalizeFsPath(headerPath)) return makeTextDocument(uri.fsPath, headerLines);
+      throw new Error(`Unexpected doc: ${p}`);
+    });
+    // Simulate no language server active so fallback symbol extraction & unique-name reference verification run.
+    mockState.commandHandler.mockResolvedValue([]);
+
+    const log: TurnLog = {
+      cwd: temp,
+      provider: 'claude',
+      prompt: 'explain how does apps workflow work in ccd-app',
+      answer: [
+        '**1. Bootstrap**',
+        '- [src/web/main.jsx](src/web/main.jsx) is the entry point.',
+        '',
+        '**2. Message plane**',
+        '- [appsUIApplet.js](src/web/appsUIApplet.js) is an `AppsUIApplet` that receives native messages via `addMessageListener`.',
+        '',
+        '**3. Web workflow logic**',
+        '- [controllers/](src/web/controllers/) owns the workflows. `appsLoadController.jsx` is the lifecycle hub.',
+        '',
+        '**4. Native business logic**',
+        '- [ProductsAppBLManager](src/native/ProductsAppBLManager.h) is the singleton hub.',
+      ].join('\n'),
+    };
+
+    const { env, symbolMeta } = await workspaceEnv(log, log.prompt, false);
+    const draft = buildCardDraft(log, env);
+    const intel = await gatherCodeIntel(draft, env, symbolMeta);
+    const model = completeGraph(draft, env, intel);
+
+    expect(model.nodes.map((n) => [n.title, n.status, n.loc.line])).toEqual([
+      ['src/web/main.jsx', 'site', 1],
+      ['AppsUIApplet', 'resolved', 1],
+      ['AppsLoadController', 'resolved', 1],
+      ['ProductsAppBLManager', 'resolved', 2],
+    ]);
+    // Directories (controllers/) are never placed in notCode.
+    expect(model.notCode).toEqual([]);
+    // Both verified code links and narrative stage transitions are present!
+    expect(model.edges.length).toBeGreaterThanOrEqual(3);
+    expect(model.edges.some((e) => e.kind === 'reference')).toBe(true);
+  });
 });
 
 describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', () => {
@@ -817,6 +909,11 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
       expect(readActivePendingPrompt(pendingDir, now, 'copilot')).toBe('In progress in Copilot');
       expect(readActivePendingPrompt(pendingDir, now, 'claude')).toBeUndefined();
       expect(readActivePendingPrompt(pendingDir, now, 'codex')).toBeUndefined();
+
+      // Once a newer turn for the same provider completes in logsDir, the older pending ticket is cleaned up.
+      writeFileSync(copilotLog, JSON.stringify({ prompt: 'Copilot Q', answer: 'A', provider: 'copilot', timestamp: now }));
+      expect(readActivePendingPrompt(pendingDir, now, 'copilot', dir)).toBeUndefined();
+      expect(readdirSync(pendingDir)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
