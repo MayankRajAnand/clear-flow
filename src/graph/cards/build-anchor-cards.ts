@@ -284,9 +284,20 @@ export function buildCardDraft(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel
     // Keep follow-up sentences inside the same bullet item attached to the card cited at the start of that bullet.
     if (block.kind !== 'para' && parts.length > 1) {
       let activeRefs: Citation[] = [];
+      let activeCodeRefs: Citation[] = [];
       for (const part of parts) {
-        if (part.refs.length > 0) activeRefs = part.refs;
-        else if (activeRefs.length > 0) part.refs = activeRefs;
+        const partCodeRefs = part.refs.filter((r) => r.node && r.node.status !== 'unresolved');
+        if (part.refs.length > 0) {
+          if (partCodeRefs.length === 0 && activeCodeRefs.length > 0) {
+            for (const { data } of part.refs) {
+              if (data) data.promoted = true;
+            }
+          }
+          activeRefs = part.refs;
+          if (partCodeRefs.length > 0) activeCodeRefs = partCodeRefs;
+        } else if (activeRefs.length > 0) {
+          part.refs = activeRefs;
+        }
       }
     }
     return parts.map(({ fragment, refs, isPointerOnly }, index) => {
@@ -416,6 +427,36 @@ export function buildCardDraft(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel
   if (model.nodes.length) model.lanes = [''];
   model.notCode = [...dataFiles.values()].filter((data) => !data.promoted).map(({ label, loc }) => ({ label, loc }));
 
+  // Detect unlinked source files or symbols written in plain backticks (`Starter.ts`, `AppController`) so the UI can offer a 1-click re-prompt.
+  const linkedNames = new Set<string>();
+  for (const n of model.nodes) {
+    linkedNames.add(n.title.toLowerCase());
+    linkedNames.add(shortName(n.title).toLowerCase());
+    const base = n.loc.path.split('/').pop();
+    if (base) linkedNames.add(base.toLowerCase());
+  }
+  for (const nc of model.notCode) {
+    linkedNames.add(nc.label.toLowerCase());
+    const base = nc.loc.path.split('/').pop();
+    if (base) linkedNames.add(base.toLowerCase());
+  }
+  const unlinkedSet = new Set<string>();
+  for (const prose of [...stages.map(({ title }) => title), ...blocks.map(({ text }) => text)]) {
+    const m = mask(prose);
+    for (const raw of m.codes) {
+      const clean = withoutArguments(raw).trim();
+      if (!clean || /\s/.test(clean) || /^[a-z][a-z\d+.-]*:/i.test(clean)) continue;
+      const base = clean.split('/').pop() ?? clean;
+      if (linkedNames.has(clean.toLowerCase()) || linkedNames.has(base.toLowerCase())) continue;
+      if (isCodeFile(clean) || (/^[A-Z][a-z\d]+[A-Z][A-Za-z\d]*$/.test(clean) && clean.length >= 6)) {
+        unlinkedSet.add(clean);
+      }
+    }
+  }
+  if (unlinkedSet.size > 0 && (model.nodes.length === 0 || unlinkedSet.size >= Math.max(2, model.nodes.length))) {
+    model.unlinkedMentions = [...unlinkedSet].slice(0, 8);
+  }
+
   const sequences: CardDraft['sequences'] = [];
   let previous: { mention: Mention; block: Block } | undefined;
   /** Records a possible transition. The edge resolver decides whether a gap is justified. */
@@ -443,7 +484,8 @@ export function buildCardDraft(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel
       ? (block.kind === 'ordered' && prior.kind === 'ordered')
         || (block.kind === 'unordered' && block.introColon && prior.kind === 'unordered' && prior.introColon)
         || stages[block.stage].numbered
-      : block.stage === prior.stage + 1 && stages[block.stage].numbered && stages[prior.stage].numbered);
+      : block.stage > prior.stage && stages[block.stage].numbered && stages[prior.stage].numbered
+        && stages.slice(prior.stage, block.stage + 1).every((s) => s.numbered));
     if (owner && block.kind === 'unordered') {
       for (const mention of endpoints.length ? cited.slice(0, 1) : cited) link({ node: owner, line: owner.loc.line }, mention);
     } else {

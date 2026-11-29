@@ -132,6 +132,7 @@ import {
   formatCopyText,
   formatExplainPrompt,
   formatMermaidExport,
+  formatRepromptLinksPrompt,
   formatTabTitle,
   formatTurnStamp,
   gatherCodeIntel,
@@ -801,6 +802,91 @@ describe('3-phase parallel gatherCodeIntel & Windows path normalization', () => 
     // Both verified code links and narrative stage transitions are present!
     expect(model.edges.length).toBeGreaterThanOrEqual(3);
     expect(model.edges.some((e) => e.kind === 'reference')).toBe(true);
+  });
+
+  it('detects unlinked backticked code files/symbols, bridges empty intermediate numbered stages, and formats a targeted reprompt', async () => {
+    const homeDir = join(temp, 'apps/adobe-home-web');
+    const homeScripts = join(temp, 'apps/adobe-home-web/scripts');
+    const docsDir = join(temp, 'docs');
+
+    for (const d of [homeDir, homeScripts, docsDir]) {
+      mkdirSync(d, { recursive: true });
+    }
+
+    const appletCfgPath = join(homeDir, 'appletConfig.json');
+    const jenkinsPath = join(homeDir, 'pr-check-pipeline.Jenkinsfile');
+    const genMetaPath = join(homeScripts, 'generate-build-metadata.sh');
+    const codeFlowDoc = join(docsDir, 'code-flow.md');
+
+    const jenkinsLines = ["pipeline { stages { stage('PR') {} } }"];
+    const genMetaLines = ['#!/bin/sh', 'echo "{}" > build.json'];
+
+    writeFileSync(appletCfgPath, '{}');
+    writeFileSync(jenkinsPath, jenkinsLines.join('\n'));
+    writeFileSync(genMetaPath, genMetaLines.join('\n'));
+    writeFileSync(codeFlowDoc, '# Code flow');
+
+    const docMap = new Map<string, string[]>([
+      [normalizeFsPath(jenkinsPath), jenkinsLines],
+      [normalizeFsPath(genMetaPath), genMetaLines],
+    ]);
+
+    mockState.openTextDocumentHandler.mockImplementation(async (uri) => {
+      const p = normalizeFsPath(uri.fsPath);
+      const lines = docMap.get(p);
+      if (lines) return makeTextDocument(uri.fsPath, lines);
+      throw new Error(`Unexpected doc: ${p}`);
+    });
+    mockState.commandHandler.mockResolvedValue([]);
+
+    const log: TurnLog = {
+      cwd: temp,
+      provider: 'claude',
+      prompt: 'how apps workflow work here. Please focus on apps and not apps-v2 as its not yet in prod,',
+      answer: [
+        '`apps/` has three web apps: `adobe-home-web`, `post-purchase-web` and `product-workflow-web`.',
+        '',
+        '**1. Local development**',
+        '- Install with `pnpm install`, then run `pnpm run dev:web` from the root.',
+        '',
+        '**2. Code structure inside an app**',
+        "- Each app is an entry point. [apps/adobe-home-web/src](apps/adobe-home-web/src) and the `Starter.ts` files in each app's `src/` build the provider list and hand it to `AppController`.",
+        '- `ProductWorkflowWebApplets.ts` and `PostPurchaseApplets.ts` export the applets each app loads. The applets live in `applets/`, and `adobe-home-web` loads them from [apps/adobe-home-web/appletConfig.json](apps/adobe-home-web/appletConfig.json).',
+        '- The boot order is in [docs/code-flow.md](docs/code-flow.md): the app provides applets and core providers, `AppController` creates the `ProviderManager` and initializes providers, then applets, then `AppUIContainer` renders the routed UI.',
+        '',
+        '**3. CI on every PR (CircleCI, `.circleci/config.yml`)**',
+        '- There is also a Jenkins PR-check pipeline in [apps/adobe-home-web/pr-check-pipeline.Jenkinsfile](apps/adobe-home-web/pr-check-pipeline.Jenkinsfile).',
+        '',
+        '**4. CI on `main`**',
+        '- `ci-main` re-runs lint, ts-check, tests and Sonar.',
+        '',
+        '**5. Build**',
+        '- [apps/adobe-home-web/scripts/generate-build-metadata.sh](apps/adobe-home-web/scripts/generate-build-metadata.sh) writes `build.json` for deployment tracking.',
+      ].join('\n'),
+    };
+
+    const { env, symbolMeta } = await workspaceEnv(log, log.prompt, false);
+    const draft = buildCardDraft(log, env);
+    const intel = await gatherCodeIntel(draft, env, symbolMeta);
+    const model = completeGraph(draft, env, intel);
+
+    // Bridges Stage 3 -> Stage 5 across empty Stage 4
+    expect(model.edges.some((e) => e.from.includes('pr-check-pipeline.Jenkinsfile') && e.to.includes('generate-build-metadata.sh'))).toBe(true);
+
+    // Flags unlinked code files and PascalCase classes mentioned in backticks without guessing files
+    expect(model.unlinkedMentions).toEqual(expect.arrayContaining([
+      'Starter.ts',
+      'AppController',
+      'ProductWorkflowWebApplets.ts',
+      'PostPurchaseApplets.ts',
+      'ProviderManager',
+      'AppUIContainer',
+    ]));
+
+    const reprompt = formatRepromptLinksPrompt();
+    expect(reprompt).toBe(
+      'Please rewrite your previous answer with clickable Markdown file citations.',
+    );
   });
 });
 

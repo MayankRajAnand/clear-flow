@@ -32,7 +32,7 @@ import { ensureGitExclude, hasManagedHooks, installRepoHooks, isHookInstalled, r
 const ACTION_LABEL = 'Visualize Code Flow';
 const APPROVED_KEY = 'clearFlow.hooksApproved:';
 const DECLINED_KEY = 'clearFlow.hooksDeclined:';
-const CACHE_VERSION = 9;
+const CACHE_VERSION = 11;
 const MAX_CACHE_FILES = 100;
 const PENDING_TTL_MS = 3 * 60_000;
 
@@ -1883,6 +1883,11 @@ export function formatExplainPrompt(target: ExplainTarget, tabModel?: FlowModel)
   return `Explain how [${target.from.title}](${fromRel}) connects to [${target.to.title}](${toRel})${via}${siteInfo} and what data or control flows between them. `;
 }
 
+/** Builds a clear, user-readable follow-up prompt asking the AI agent to re-send its answer with Markdown file citations. */
+export function formatRepromptLinksPrompt(): string {
+  return 'Please rewrite your previous answer with clickable Markdown file citations.';
+}
+
 /** Prefills VS Code Chat for Copilot turns or copies the 1-hop prompt to the clipboard for Claude Code and Codex. */
 async function prefillAgentChat(query: string, provider?: AgentProvider) {
   await vscode.env.clipboard.writeText(query);
@@ -1970,6 +1975,8 @@ function show(tabKey: string, ctx: vscode.ExtensionContext): PanelTab {
       if (text) await vscode.env.clipboard.writeText(text);
     } else if (msg.type === 'explain' && msg.target) {
       await prefillAgentChat(formatExplainPrompt(msg.target, tab.current), tab.provider);
+    } else if (msg.type === 'repromptLinks') {
+      await prefillAgentChat(formatRepromptLinksPrompt(), tab.provider);
     }
   }, undefined, ctx.subscriptions);
 

@@ -7,7 +7,7 @@ import type { AgentProvider } from '../graph/flow-types.ts';
 
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 
-export const LINK_INSTRUCTION = 'When you mention a function, class, or file from this repository, link it as [identifier](path). Use paths relative to the workspace and link only files in the repository.';
+export const LINK_INSTRUCTION = 'For every function, class, or file from this repository that you mention, you must link it to its workspace-relative file path (e.g. `[AppController](src/app/AppController.ts)`), never plain backticks or a bare name.';
 
 export interface TranscriptTurn {
   prompt?: string;

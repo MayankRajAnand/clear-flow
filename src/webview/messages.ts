@@ -39,6 +39,7 @@ export type WebviewMessage =
   | { type: 'setupHooks' }
   | { type: 'selectTurn' }
   | { type: 'trustWorkspace' }
+  | { type: 'repromptLinks' }
   | {
       type: 'copy';
       kind: 'ref' | 'path' | 'card' | 'edge' | 'mermaid';

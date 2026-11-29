@@ -109,6 +109,8 @@ export interface FlowModel {
   callouts: { lead: string; text: Inline[] }[];
   /** Cited non-code files (configs, docs, data, assets) that do not connect to any code node in the flow. */
   notCode: { label: string; loc: Loc }[];
+  /** Unlinked code files or symbols mentioned in backticks (e.g. `Starter.ts`, `AppController`) without a `[Symbol](path)` link. */
+  unlinkedMentions?: string[];
 }
 
 /** A callable or referenceable declaration returned by the language server. */

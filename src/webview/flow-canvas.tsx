@@ -908,23 +908,79 @@ function FileLinks({ files }: { files: FlowModel['notCode'] }) {
   return <>{files.map((f, i) => <span key={f.loc.path}>{i > 0 && ', '}<SourceLink loc={f.loc}>{f.label}</SourceLink></span>)}</>;
 }
 
-/** Empty-canvas fallback for docs-only or non-code AI answers that have no callable symbols to connect. */
-function NoGraph({ notCode }: { notCode: FlowModel['notCode'] }) {
+/** Empty-canvas card shown when an AI answer has no linked code symbols (or omitted `[Symbol](path)` links). */
+function NoGraph({ notCode, unlinkedMentions }: { notCode: FlowModel['notCode']; unlinkedMentions?: string[] }) {
+  if (unlinkedMentions?.length) {
+    return (
+      <div className="empty-state">
+        <div className="empty-card">
+          <Brand />
+          <h2>Source Files Not Linked in Answer</h2>
+          <p>
+            The AI mentioned code symbols in plain backticks (e.g.{' '}
+            {unlinkedMentions.slice(0, 4).map((m, i) => (
+              <span key={m}>
+                {i > 0 && ', '}
+                <code>{m}</code>
+              </span>
+            ))}
+            ) instead of linking their repository file paths, so Clear Flow could not verify them against your code.
+          </p>
+          <p className="empty-sub">
+            Click below to ask your AI agent to re-send the explanation with clickable file links.
+          </p>
+          <div className="empty-actions">
+            <button
+              type="button"
+              className="empty-btn primary"
+              onClick={() => vscode.postMessage({ type: 'repromptLinks' })}
+            >
+              ✦ Regenerate with Source Links
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!notCode.length) {
     return (
-      <div className="no-graph">
-        <h2>No code flow to draw</h2>
-        <p>This answer does not point to any code in your repositories, so there are no functions to connect.</p>
-        <p className="hint">Ask your AI agent how a specific part of this repository works and request source links.</p>
+      <div className="empty-state">
+        <div className="empty-card">
+          <Brand />
+          <h2>No Code Flow to Draw</h2>
+          <p>This answer does not reference any source files in your workspace, so there are no functions or classes to connect.</p>
+          <p className="empty-sub">Click below to ask your AI agent to include workspace file links in its explanation.</p>
+          <div className="empty-actions">
+            <button
+              type="button"
+              className="empty-btn primary"
+              onClick={() => vscode.postMessage({ type: 'repromptLinks' })}
+            >
+              ✦ Regenerate with Source Links
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
   return (
-    <div className="no-graph">
-      <h2>No code flow to draw</h2>
-      <p>This answer only refers to files that hold no code. Config, docs and data files have no functions or calls, so there is no flow between them.</p>
-      <p className="files"><FileLinks files={notCode} /></p>
-      <p className="hint">Ask about the code that reads or uses these files to get a flow diagram.</p>
+    <div className="empty-state">
+      <div className="empty-card">
+        <Brand />
+        <h2>No Code Flow to Draw</h2>
+        <p>This answer only links config or documentation files, which have no executable functions or calls to connect:</p>
+        <p className="files"><FileLinks files={notCode} /></p>
+        <p className="empty-sub">Ask about the source code that reads or uses these files to visualize the code flow.</p>
+        <div className="empty-actions">
+          <button
+            type="button"
+            className="empty-btn primary"
+            onClick={() => vscode.postMessage({ type: 'repromptLinks' })}
+          >
+            ✦ Regenerate with Source Links
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1208,6 +1264,27 @@ function App() {
             </span>
           </div>
         )}
+        {!loading.active && model.nodes.length > 0 && Boolean(model.unlinkedMentions?.length) && (
+          <div className="build-banner unlinked-banner" role="status">
+            <span>
+              <strong>Missing file links:</strong> The answer mentioned{' '}
+              {model.unlinkedMentions!.slice(0, 4).map((m, i) => (
+                <span key={m}>
+                  {i > 0 && ', '}
+                  <code>{m}</code>
+                </span>
+              ))}{' '}
+              in backticks without file paths, so those steps could not be added to the graph.
+            </span>
+            <button
+              type="button"
+              className="banner-btn"
+              onClick={() => vscode.postMessage({ type: 'repromptLinks' })}
+            >
+              ✦ Regenerate with Source Links
+            </button>
+          </div>
+        )}
         <div className="header-top">
           <div className="header-title-wrap">
             <p className="question" title={model.question}>{model.question}</p>
@@ -1336,7 +1413,7 @@ function App() {
       </header>
 
       {model.nodes.length === 0 ? (
-        <NoGraph notCode={model.notCode} />
+        <NoGraph notCode={model.notCode} unlinkedMentions={model.unlinkedMentions} />
       ) : (
         <ReactFlowProvider key={activeFile}>
           <Diagram
