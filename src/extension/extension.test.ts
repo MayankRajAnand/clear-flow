@@ -115,12 +115,14 @@ vi.mock('vscode', () => ({
   },
 }));
 
+import * as vscode from 'vscode';
 import { buildCardDraft } from '../graph/cards/build-anchor-cards.ts';
 import { completeGraph } from '../graph/flow-graph-builder.ts';
 import type { TurnLog } from '../graph/flow-types.ts';
 import { normalizeFsPath } from '../graph/markdown/markdown-parser.ts';
 import { LINK_INSTRUCTION } from '../hooks/read-transcript-turns.ts';
 import {
+  activate,
   classifyReferenceLine,
   countCitedCodeFiles,
   flattenSymbols,
@@ -164,6 +166,63 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(temp, { recursive: true, force: true });
+});
+
+describe('webview message contract', () => {
+  it('replays the current graph on ready while captured history stays in Quick Pick', async () => {
+    mockState.isTrusted = false;
+    const logsDir = join(temp, 'clear-flow', 'logs');
+    const file = join(logsDir, '2026-11-29-10-15-00.json');
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(file, JSON.stringify({ prompt: 'Explain the entry point', answer: 'Starts here.', cwd: temp }));
+    const model = {
+      question: 'Explain the entry point', caption: [], lanes: [], stages: [],
+      nodes: [], edges: [], callouts: [], notCode: [],
+    };
+    writeCachedModel(file, join(logsDir, '.cache'), model);
+    const postMessage = vi.fn().mockResolvedValue(true);
+    const onDidReceiveMessage = vi.fn();
+    const onDidDispose = vi.fn();
+    const panel = {
+      webview: { postMessage, onDidReceiveMessage, asWebviewUri: vi.fn(), cspSource: 'webview:' },
+      onDidChangeViewState: vi.fn(),
+      onDidDispose,
+    };
+    vi.mocked(vscode.window.createWebviewPanel).mockReturnValueOnce(panel as unknown as vscode.WebviewPanel);
+    const context = {
+      storageUri: vscode.Uri.file(temp),
+      extensionUri: vscode.Uri.file(temp),
+      extensionMode: vscode.ExtensionMode.Test,
+      subscriptions: [] as vscode.Disposable[],
+    };
+    vi.mocked(vscode.commands.registerCommand).mockClear();
+
+    try {
+      activate(context as vscode.ExtensionContext);
+      const commands = vi.mocked(vscode.commands.registerCommand).mock.calls;
+      await commands.find(([name]) => name === 'clearFlow.openFlow')?.[1]();
+      const receive = onDidReceiveMessage.mock.calls[0][0];
+      postMessage.mockClear();
+
+      await receive({ type: 'ready' });
+      expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(['model', 'loading']);
+      expect(postMessage.mock.calls[0][0]).toEqual({ type: 'model', model, activeFile: file, isPreview: false });
+
+      postMessage.mockClear();
+      await receive({ type: 'loadTurn', file });
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1);
+
+      await commands.find(([name]) => name === 'clearFlow.selectTurn')?.[1]();
+      expect(vscode.window.showQuickPick).toHaveBeenCalledWith(
+        [expect.objectContaining({ file, label: 'Explain the entry point' })],
+        expect.any(Object),
+      );
+    } finally {
+      onDidDispose.mock.calls[0]?.[0]();
+      for (const subscription of context.subscriptions) subscription?.dispose();
+    }
+  });
 });
 
 describe('session grouping, tab keys & pending prompts', () => {

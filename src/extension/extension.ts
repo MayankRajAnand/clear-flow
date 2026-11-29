@@ -23,6 +23,7 @@ import type {
 } from '../graph/flow-types.ts';
 import { isCodeFile } from '../graph/is-code-file.ts';
 import { mask, normalizeFsPath, parseTarget, segment } from '../graph/markdown/markdown-parser.ts';
+import type { ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from '../webview/messages.ts';
 import { originalPrompt } from '../hooks/read-transcript-turns.ts';
 import { combineSessionTurns, groupSessionTurns } from './group-session-turns.ts';
 import { ensureGitExclude, installRepoHooks, isHookInstalled, resolveGitDir, type HookSetup } from './workspace-setup.ts';
@@ -56,15 +57,6 @@ export interface TurnSummary {
   question: string;
 }
 
-interface LoadingStatus {
-  active: boolean;
-  step: number;
-  totalSteps: number;
-  title: string;
-  detail: string;
-  question?: string;
-}
-
 /** Pairs a language-server symbol kind with the exact identifier token position for accurate Call Hierarchy queries. */
 export interface SymbolMeta {
   kind: vscode.SymbolKind;
@@ -75,32 +67,11 @@ interface DeclWithMeta extends Decl {
   meta: SymbolMeta;
 }
 
-export type ExplainTarget =
-  | { kind: 'node'; node: FlowNode; selectedText?: string }
-  | { kind: 'call'; parent: FlowNode; call: FlowNode['calls'][number] }
-  | { kind: 'edge'; from: FlowNode; to: FlowNode; label?: string; site?: Loc };
-
-export type WebviewMessage =
-  | { type: 'ready' }
-  | { type: 'open'; loc: Loc }
-  | { type: 'loadTurn'; file: string }
-  | { type: 'waitLatest' }
-  | {
-      type: 'copy';
-      kind: 'ref' | 'path' | 'card' | 'edge' | 'mermaid';
-      node?: FlowNode;
-      from?: FlowNode;
-      to?: FlowNode;
-      label?: string;
-      site?: Loc;
-      model?: FlowModel;
-    }
-  | { type: 'explain'; target: ExplainTarget };
-
 interface PanelTab {
   tabKey: string;
   panel: vscode.WebviewPanel;
   current?: FlowModel;
+  isPreview?: boolean;
   activeLogFile?: string;
   provider?: AgentProvider;
 }
@@ -108,7 +79,6 @@ interface PanelTab {
 const panels = new Map<string, PanelTab>();
 let activeTabKey: string | undefined;
 let loadingStatus: LoadingStatus = { active: false, step: 0, totalSteps: 4, title: '', detail: '' };
-let autoFollowNextBuild = false;
 
 /** Returns the focused Clear Flow tab or falls back to the most recently opened tab. */
 const getActiveTab = (): PanelTab | undefined =>
@@ -129,19 +99,16 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand('clearFlow.openFlow', async () => {
       if (loadingStatus.active && loadingStatus.step === 1) {
         // An AI agent is currently writing its answer; show the live loader and auto-open when done.
-        autoFollowNextBuild = true;
-        const tab = show('pending', ctx, logsDir, cacheDir);
-        tab.current = undefined;
+        show('pending', ctx);
         postLoading();
         return;
       }
       const target = pickDefaultLog(ctx, logsDir) ?? getActiveTab()?.activeLogFile;
       if (target && existsSync(target)) {
         const { tabKey } = resolveSessionGroup(target);
-        show(tabKey, ctx, logsDir, cacheDir);
-        await render(target, tabKey, logsDir, cacheDir, ctx);
+        await render(target, tabKey, cacheDir, ctx);
       } else {
-        show('pending', ctx, logsDir, cacheDir);
+        show('pending', ctx);
         postLoading();
         await ensureWorkspaceHooks(ctx, logsDir, false);
       }
@@ -149,7 +116,13 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand('clearFlow.selectTurn', async () => {
       const summaries = readTurnSummaries(ctx, logsDir);
       if (!summaries.length) {
-        void vscode.window.showInformationMessage('Clear Flow: No captured AI answers yet in this workspace.');
+        const action = await vscode.window.showInformationMessage(
+          'Clear Flow: No captured AI answers yet. Ask Copilot, Claude Code, or Codex a code question, or check hook setup.',
+          'Setup Hooks',
+        );
+        if (action === 'Setup Hooks') {
+          await ensureWorkspaceHooks(ctx, logsDir, true);
+        }
         return;
       }
       const openFiles = new Set([...panels.values()].map((t) => t.activeLogFile));
@@ -164,8 +137,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       );
       if (picked) {
         const { tabKey } = resolveSessionGroup(picked.file);
-        show(tabKey, ctx, logsDir, cacheDir);
-        await render(picked.file, tabKey, logsDir, cacheDir, ctx);
+        await render(picked.file, tabKey, cacheDir, ctx);
       }
     }),
     vscode.commands.registerCommand('clearFlow.setupHooks', async () => {
@@ -313,11 +285,7 @@ function setLoading(next: LoadingStatus) {
 /** Sends the current loading progress to every open Clear Flow webview tab. */
 function postLoading() {
   for (const tab of panels.values()) {
-    void tab.panel.webview.postMessage({
-      type: 'loading',
-      status: loadingStatus,
-      forceFullScreen: autoFollowNextBuild || !tab.current,
-    });
+    postToTab(tab, { type: 'loading', status: loadingStatus });
   }
 }
 
@@ -413,7 +381,6 @@ function watchLogsAndPending(
       const roots = allSearchRoots(log);
       if (countCitedCodeFiles(log, roots) === 0) {
         setLoading({ active: false, step: 0, totalSteps: 4, title: '', detail: '' });
-        autoFollowNextBuild = false;
         return;
       }
 
@@ -423,27 +390,28 @@ function watchLogsAndPending(
       const { tabKey, combinedLog } = resolveSessionGroup(newest);
       // If a pending tab is waiting for the latest build, migrate it to `tabKey`.
       const pendingTab = panels.get('pending');
-      if (pendingTab && !panels.has(tabKey)) {
-        panels.delete('pending');
-        pendingTab.tabKey = tabKey;
-        panels.set(tabKey, pendingTab);
+      if (pendingTab) {
+        const groupTab = panels.get(tabKey);
+        if (groupTab) {
+          if (pendingTab.panel.visible) groupTab.panel.reveal(pendingTab.panel.viewColumn, true);
+          pendingTab.panel.dispose();
+        } else {
+          panels.delete('pending');
+          pendingTab.tabKey = tabKey;
+          panels.set(tabKey, pendingTab);
+        }
       }
 
       const existingGroupTab = panels.get(tabKey);
       if (existingGroupTab) {
         // Related follow-up question in the same session (or active pending tab): update that tab in place.
-        autoFollowNextBuild = false;
         activeTabKey = tabKey;
         existingGroupTab.activeLogFile = newest;
         existingGroupTab.current = built;
         existingGroupTab.provider = combinedLog.provider;
         existingGroupTab.panel.title = formatTabTitle(built.question);
-        void existingGroupTab.panel.webview.postMessage({
-          type: 'model',
-          model: built,
-          activeFile: newest,
-          turns: readTurnSummaries(ctx, logsDir),
-        });
+        existingGroupTab.isPreview = false;
+        postCurrentModel(existingGroupTab);
       }
 
       const symbolWord = built.nodes.length === 1 ? 'symbol' : 'symbols';
@@ -453,13 +421,11 @@ function watchLogsAndPending(
         ACTION_LABEL,
       ).then((choice) => {
         if (choice === ACTION_LABEL) {
-          show(tabKey, ctx, logsDir, cacheDir);
-          void render(newest, tabKey, logsDir, cacheDir, ctx);
+          void render(newest, tabKey, cacheDir, ctx);
         }
       });
     } catch {
       setLoading({ active: false, step: 0, totalSteps: 4, title: '', detail: '' });
-      autoFollowNextBuild = false;
     }
   };
 
@@ -739,52 +705,36 @@ async function ensureModelBuilt(
 }
 
 /** Renders `file` into its resolved webview tab, serving from cache or streaming preview -> verified model. */
-async function render(file: string, tabKey: string, logsDir: string, cacheDir: string, ctx: vscode.ExtensionContext) {
-  const tab = show(tabKey, ctx, logsDir, cacheDir);
+async function render(file: string, tabKey: string, cacheDir: string, ctx: vscode.ExtensionContext) {
+  const tab = show(tabKey, ctx);
   const { combinedLog } = resolveSessionGroup(file);
   tab.provider = combinedLog.provider;
 
   const cached = readCachedModel(file, cacheDir);
   if (cached) {
-    autoFollowNextBuild = false;
     tab.activeLogFile = file;
     tab.current = cached;
     tab.panel.title = formatTabTitle(cached.question);
-    void tab.panel.webview.postMessage({
-      type: 'model',
-      model: tab.current,
-      activeFile: tab.activeLogFile,
-      turns: readTurnSummaries(ctx, logsDir),
-    });
+    tab.isPreview = false;
+    postCurrentModel(tab);
     return;
   }
 
-  const summaries = readTurnSummaries(ctx, logsDir);
   const built = await ensureModelBuilt(file, cacheDir, true, (previewModel) => {
     // Render cards immediately (~50ms) while call-hierarchy arrows finish verifying in <1s.
     tab.activeLogFile = file;
     tab.current = previewModel;
     tab.panel.title = formatTabTitle(previewModel.question);
-    void tab.panel.webview.postMessage({
-      type: 'model',
-      model: previewModel,
-      activeFile: file,
-      turns: summaries,
-      isPreview: true,
-    });
+    tab.isPreview = true;
+    postCurrentModel(tab);
   });
 
-  autoFollowNextBuild = false;
   if (!built) return;
   tab.activeLogFile = file;
   tab.current = built;
   tab.panel.title = formatTabTitle(built.question);
-  void tab.panel.webview.postMessage({
-    type: 'model',
-    model: tab.current,
-    activeFile: tab.activeLogFile,
-    turns: summaries,
-  });
+  tab.isPreview = false;
+  postCurrentModel(tab);
 }
 
 // ---------------------------------------------------------------- workspace facts (fast parallel symbol lookup)
@@ -1505,7 +1455,7 @@ export function formatMermaidExport(m: FlowModel): string {
 /** Formats clipboard text for card summaries, file paths, symbol references, edges, or Mermaid diagrams. */
 export function formatCopyText(msg: Extract<WebviewMessage, { type: 'copy' }>, tabModel?: FlowModel): string {
   if (msg.kind === 'mermaid') {
-    const m = msg.model ?? tabModel ?? getActiveTab()?.current;
+    const m = tabModel ?? getActiveTab()?.current;
     return m ? formatMermaidExport(m) : '';
   }
   if (msg.kind === 'edge' && msg.from && msg.to) {
@@ -1598,8 +1548,20 @@ async function prefillAgentChat(query: string, provider?: AgentProvider) {
   }
 }
 
+/** Posts a typed HostMessage down to a single Clear Flow webview tab. */
+function postToTab(tab: PanelTab, message: HostMessage) {
+  void tab.panel.webview.postMessage(message);
+}
+
+/** Sends the tab's currently loaded FlowModel (preview or verified) to its webview. */
+function postCurrentModel(tab: PanelTab) {
+  if (tab.current) {
+    postToTab(tab, { type: 'model', model: tab.current, activeFile: tab.activeLogFile, isPreview: tab.isPreview });
+  }
+}
+
 /** Opens or reveals the webview tab for `tabKey` with strict CSP and message handlers. */
-function show(tabKey: string, ctx: vscode.ExtensionContext, logsDir: string, cacheDir: string): PanelTab {
+function show(tabKey: string, ctx: vscode.ExtensionContext): PanelTab {
   const existing = panels.get(tabKey);
   if (existing) {
     activeTabKey = tabKey;
@@ -1620,7 +1582,9 @@ function show(tabKey: string, ctx: vscode.ExtensionContext, logsDir: string, cac
 
   const nonce = randomBytes(16).toString('base64');
   const asset = (f: string) => webviewPanel.webview.asWebviewUri(vscode.Uri.joinPath(dist, f));
-  webviewPanel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clear Flow</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webviewPanel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${asset('flow-canvas.css')}"></head>
 <body><div id="root"></div><script nonce="${nonce}" src="${asset('flow-canvas.js')}"></script></body></html>`;
@@ -1632,37 +1596,19 @@ function show(tabKey: string, ctx: vscode.ExtensionContext, logsDir: string, cac
   }, undefined, ctx.subscriptions);
 
   webviewPanel.webview.onDidReceiveMessage(async (msg: WebviewMessage) => {
-    activeTabKey = tab.tabKey;
+    if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'ready') {
-      if (tab.current) {
-        void tab.panel.webview.postMessage({
-          type: 'model',
-          model: tab.current,
-          activeFile: tab.activeLogFile,
-          turns: readTurnSummaries(ctx, logsDir),
-          isPreview: loadingStatus.active,
-        });
-        if (loadingStatus.active) postLoading();
-      } else if (loadingStatus.active && autoFollowNextBuild) {
-        postLoading();
-      } else {
-        const initial = tab.activeLogFile ?? (tab.tabKey !== 'pending' && existsSync(tab.tabKey) ? tab.tabKey : pickDefaultLog(ctx, logsDir));
-        if (initial) await render(initial, tab.tabKey, logsDir, cacheDir, ctx);
-        else postLoading();
-      }
-    } else if (msg.type === 'waitLatest') {
-      autoFollowNextBuild = true;
-      tab.current = undefined;
-      postLoading();
-    } else if (msg.type === 'open' && msg.loc) {
+      postCurrentModel(tab);
+      postToTab(tab, { type: 'loading', status: loadingStatus });
+    } else if (msg.type === 'waitLatest' && loadingStatus.active && loadingStatus.step === 1) {
+      await vscode.commands.executeCommand('clearFlow.openFlow');
+    } else if (msg.type === 'open' && typeof msg.loc?.path === 'string' && Number.isInteger(msg.loc.line) && msg.loc.line >= 1) {
       await openLoc(msg.loc);
-    } else if (msg.type === 'loadTurn' && msg.file && existsSync(msg.file)) {
-      const group = resolveSessionGroup(msg.file);
-      await render(msg.file, group.tabKey, logsDir, cacheDir, ctx);
     } else if (msg.type === 'copy') {
+      if (msg.kind === 'mermaid' && (!tab.current || tab.isPreview)) return;
       const text = formatCopyText(msg, tab.current);
       if (text) await vscode.env.clipboard.writeText(text);
-    } else if (msg.type === 'explain') {
+    } else if (msg.type === 'explain' && msg.target) {
       await prefillAgentChat(formatExplainPrompt(msg.target, tab.current), tab.provider);
     }
   }, undefined, ctx.subscriptions);
@@ -1674,6 +1620,7 @@ function show(tabKey: string, ctx: vscode.ExtensionContext, logsDir: string, cac
     }
   }, undefined, ctx.subscriptions);
 
+  webviewPanel.webview.html = html;
   return tab;
 }
 

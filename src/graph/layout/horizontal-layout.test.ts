@@ -135,6 +135,21 @@ describe('horizontal flow layout', () => {
     expect(layoutHorizontal(model, measure)).toEqual(layout);
   });
 
+  it('reports column span independently of how many bends a route needs', () => {
+    const model = graph(['a', 'b', 'c'], [
+      ['a', 'b'], ['a', 'b'], ['b', 'c'], ['a', 'c'], ['c', 'a'], ['b', 'b'],
+    ]);
+    const { routes } = layoutHorizontal(model, () => 40);
+
+    // Port offsets on the parallel adjacent edges can produce the same number of points as a skip.
+    const adjacent = [routes['0'], routes['1']].find(({ points }) => points.length === 6);
+    expect(adjacent?.columnSpan).toBe(1);
+    expect(routes['3']).toMatchObject({ columnSpan: 2 });
+    expect(routes['3'].points).toHaveLength(6);
+    expect(routes['4'].columnSpan).toBe(2);
+    expect(routes['5'].columnSpan).toBe(0);
+  });
+
   it('handles empty and disconnected graphs and falls back when a card has no usable measurement', () => {
     expectGeometry(graph([], []), layoutHorizontal(graph([], []), () => undefined));
     const model = graph(['__proto__', 'constructor', 'normal'], []);

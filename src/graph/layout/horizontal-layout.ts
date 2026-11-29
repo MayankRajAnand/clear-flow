@@ -20,6 +20,8 @@ export interface Box extends Point { w: number; h: number }
 
 /** Waypoints for geometry, a rounded SVG path, and the space reserved for the label. */
 export interface Route {
+  /** Absolute distance between the source and target columns. */
+  columnSpan: number;
   points: Point[];
   path: string;
   label: Point;
@@ -43,6 +45,7 @@ interface Corridor {
 }
 interface EdgePlan {
   edge: FlowEdge;
+  columnSpan: number;
   exit: Track;
   entry: Track;
   labelWidth: number;
@@ -96,7 +99,7 @@ function placeLocalRows(groups: EdgePlan[][], bodyTop: number): number {
 
 /** Builds a route through the reserved horizontal label row and vertical corridor tracks. */
 function buildRoute(plan: EdgePlan, cards: Record<string, Box>): Route {
-  const { edge, exit, entry, row } = plan;
+  const { edge, columnSpan, exit, entry, row } = plan;
   const source = cards[edge.from];
   const points: Point[] = [{ x: source.x + source.w, y: exit.y }];
   // A port already on the label row needs no bend on that side.
@@ -104,6 +107,7 @@ function buildRoute(plan: EdgePlan, cards: Record<string, Box>): Route {
   if (entry.y !== row) points.push({ x: entry.x, y: row }, { x: entry.x, y: entry.y });
   points.push({ x: cards[edge.to].x, y: entry.y });
   return {
+    columnSpan,
     points,
     path: roundedPath(points),
     label: { x: (exit.x + entry.x) / 2, y: row },
@@ -135,7 +139,7 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
     corridors[to].entries.push(entry);
     // Reserve room for relationship text and a possible walkthrough step badge.
     const labelWidth = Math.min(380, 64 + (edge.label?.length ?? 0) * 7);
-    const plan = { edge, exit, entry, labelWidth, row: 0 };
+    const plan = { edge, columnSpan: Math.abs(to - from), exit, entry, labelWidth, row: 0 };
     plans.push(plan);
 
     if (to === from + 1) {
