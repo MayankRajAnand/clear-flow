@@ -72,6 +72,7 @@ vi.mock('vscode', () => ({
   Position: mockState.Position,
   Range: mockState.Range,
   ViewColumn: { One: 1, Beside: 2 },
+  StatusBarAlignment: { Left: 1, Right: 2 },
   TextEditorRevealType: { InCenterIfOutsideViewport: 2 },
   ConfigurationTarget: { Global: 1, Workspace: 2 },
   ExtensionMode: { Production: 1, Development: 2, Test: 3 },
@@ -109,6 +110,7 @@ vi.mock('vscode', () => ({
     showQuickPick: vi.fn().mockResolvedValue(undefined),
     showTextDocument: vi.fn(),
     createWebviewPanel: vi.fn(),
+    createStatusBarItem: vi.fn(() => ({ text: '', tooltip: '', command: '', show: vi.fn(), dispose: vi.fn() })),
   },
   env: {
     clipboard: { writeText: vi.fn() },

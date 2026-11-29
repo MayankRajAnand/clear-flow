@@ -91,13 +91,46 @@ Open the Command Palette (`Cmd+Shift+P` on macOS / `Ctrl+Shift+P` on Windows & L
 
 ## Extension Settings
 
-Configure Clear Flow under **Settings (`Cmd+,` / `Ctrl+,`) → Extensions → Clear Flow**:
+Configure Clear Flow under **Settings (`Cmd+,` / `Ctrl+,`) → Extensions → Clear Flow** (or in `.vscode/settings.json` / User `settings.json`):
 
 | Setting | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `clearFlow.agents` | `string[]` | `["copilot", "claude", "codex"]` | Which AI coding agents to configure local turn-capture hooks for in this workspace. |
-| `clearFlow.layers` | `object` | `{}` | Optional custom architectural layer names mapped by repository and path prefix (e.g. `{ "my-repo": { "src/native/": "Native Layer", "src/api/": "API" } }`). |
-| `clearFlow.extraRoots` | `string[]` | `[]` | Additional repository paths outside the current workspace that cited file links are trusted to open and analyze. |
+| `clearFlow.layers` | `object` | `{}` | Optional custom architectural layer names mapped by repository name and relative path prefix (longest matching prefix wins). |
+| `clearFlow.extraRoots` | `string[]` | `[]` | Additional absolute repository or parent directory paths outside the current workspace that Clear Flow is trusted to analyze, verify with LSP, and open on click. |
+
+### Why & When to Use `clearFlow.layers` (Custom Architectural Layer Pills)
+
+Every card displays an **architectural layer badge** and a **layer-matched color accent** so you can visually see when execution crosses subsystem boundaries.
+- **Default behavior (zero config):** Clear Flow automatically labels cards by language family (e.g., `JS/TS` vs. `C/C++`) or, inside a single-language repo, by top-level folder when cards split cleanly into 2–4 directories.
+- **Why configure `clearFlow.layers`:** In a large single-language codebase with **5+ sibling folders** (`components/`, `controllers/`, `providers/`, `hooks/`, `store/`, `utils/`) or deep monorepo paths (`packages/app-shell/src/internal/bridge/`), automatic folder grouping either hides pills to avoid clutter or shows raw directory names. `clearFlow.layers` lets you map path prefixes to clean architectural tiers (**longest prefix wins**, so `"src/web/bridge/"` overrides `"src/web/"`).
+
+### Why & When to Use `clearFlow.extraRoots` (Cross-Repository Flows)
+
+- **Default behavior (sandboxed to open folder):** For security, Clear Flow ignores file links, skips LSP helper traversal, and blocks click-to-open for any file outside your currently open VS Code workspace folder(s).
+- **Why configure `clearFlow.extraRoots`:** If you open **one repo** in VS Code (e.g., `desktop-app`), while Copilot, Claude Code, or Codex traces a flow into **sibling repositories on disk** (such as a `shared-ui` package or `core-service` repo), adding those repo paths—or their shared parent directory—to `clearFlow.extraRoots` lets Clear Flow render cards from all repos in one diagram, verify cross-repo calls via LSP, badge each card with its repo name, and jump to any file on click. *(Not needed if all repos are already open together in a VS Code Multi-Root Workspace.)*
+
+### Example `settings.json`
+
+```json
+{
+  "clearFlow.layers": {
+    "desktop-app": {
+      "src/web/": "Web UI",
+      "src/web/bridge/": "IPC Bridge",
+      "src/native/": "Native Core (C++)"
+    },
+    "shared-ui": {
+      "src/components/": "Design System",
+      "src/state/": "Shared Store"
+    }
+  },
+  "clearFlow.extraRoots": [
+    "/Users/alex/work/shared-ui",
+    "/Users/alex/work/core-service"
+  ]
+}
+```
 
 ---
 

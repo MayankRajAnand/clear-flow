@@ -95,7 +95,14 @@ export function activate(ctx: vscode.ExtensionContext) {
   mkdirSync(pendingDir, { recursive: true, mode: 0o700 });
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 
+  const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBarItem.text = '$(type-hierarchy-sub) Clear Flow';
+  statusBarItem.tooltip = 'Visualize latest captured code flow (Copilot, Claude Code, Codex)';
+  statusBarItem.command = 'clearFlow.openFlow';
+  statusBarItem.show();
+
   ctx.subscriptions.push(
+    statusBarItem,
     vscode.commands.registerCommand('clearFlow.openFlow', async () => {
       if (loadingStatus.active && loadingStatus.step === 1) {
         // An AI agent is currently writing its answer; show the live loader and auto-open when done.
