@@ -363,7 +363,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
 
     const agentList = providers.map((p) => PROVIDER_LABELS[p]).join(', ');
     const choice = await vscode.window.showInformationMessage(
-      `Enable Clear Flow in "${folder.name}"? This configures local turn-capture hooks for ${agentList} (hidden from git status).`,
+      `Enable Clear Flow in "${folder.name}"? This configures local turn-capture hooks for ${agentList}`,
       'Enable',
       'Not in this repo',
     );
@@ -389,15 +389,21 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
   }
 }
 
-/** Confirms setup and tells the user the one extra step Claude Code or Codex needs before capture works. */
-async function showEnabledMessage(folderName: string, providers: readonly AgentProvider[]) {
+/** Formats the confirmation message telling the user how to start capturing with each enabled agent. */
+export function formatEnabledMessage(folderName: string, providers: readonly AgentProvider[]): string {
   const notes = [
+    providers.includes('copilot') ? 'Copilot is ready in Agent mode.' : '',
     providers.includes('claude') ? 'Start a new Claude Code chat so it loads the hooks.' : '',
     providers.includes('codex') ? 'Codex needs a one-time hook approval.' : '',
   ].filter(Boolean).join(' ');
+  return `Clear Flow is enabled in "${folderName}". ${notes || 'Ask your agent a code question.'}`;
+}
+
+/** Confirms setup and tells the user how to start capturing with each enabled agent. */
+async function showEnabledMessage(folderName: string, providers: readonly AgentProvider[]) {
   const action = providers.includes('codex') ? 'Codex Setup Steps' : undefined;
   const choice = await vscode.window.showInformationMessage(
-    `Clear Flow is enabled in "${folderName}". ${notes || 'Ask your agent a code question.'}`,
+    formatEnabledMessage(folderName, providers),
     ...(action ? [action] : []),
   );
   if (choice === action) await vscode.commands.executeCommand('clearFlow.openCodexFlow');

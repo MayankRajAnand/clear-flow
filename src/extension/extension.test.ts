@@ -130,6 +130,7 @@ import {
   countCitedCodeFiles,
   flattenSymbols,
   formatCopyText,
+  formatEnabledMessage,
   formatExplainPrompt,
   formatMermaidExport,
   formatRepromptLinksPrompt,
@@ -1065,5 +1066,25 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
       for (const subscription of context.subscriptions) subscription?.dispose();
       rmSync(storage, { recursive: true, force: true });
     }
+  });
+});
+
+describe('formatEnabledMessage', () => {
+  it('includes guidance for Copilot, Claude Code, and Codex when all are enabled', () => {
+    expect(formatEnabledMessage('nest', ['copilot', 'claude', 'codex'])).toBe(
+      'Clear Flow is enabled in "nest". Copilot is ready in Agent mode. Start a new Claude Code chat so it loads the hooks. Codex needs a one-time hook approval.',
+    );
+  });
+
+  it('includes only the enabled agents and falls back when none are listed', () => {
+    expect(formatEnabledMessage('nest', ['copilot'])).toBe(
+      'Clear Flow is enabled in "nest". Copilot is ready in Agent mode.',
+    );
+    expect(formatEnabledMessage('nest', ['claude', 'codex'])).toBe(
+      'Clear Flow is enabled in "nest". Start a new Claude Code chat so it loads the hooks. Codex needs a one-time hook approval.',
+    );
+    expect(formatEnabledMessage('nest', [])).toBe(
+      'Clear Flow is enabled in "nest". Ask your agent a code question.',
+    );
   });
 });
