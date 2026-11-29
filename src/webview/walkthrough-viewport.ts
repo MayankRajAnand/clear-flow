@@ -15,7 +15,8 @@ export function walkthroughViewport(size: { width: number; height: number }, tar
   const bottom = Math.max(caller.y + caller.h, target.y + target.h);
   const pairZoom = Math.min(0.95, width / (right - left), height / (bottom - top));
   const fitsPair = pairZoom >= 0.56;
-  const zoom = fitsPair ? pairZoom : Math.max(0.68, Math.min(0.92, width / target.w, height / target.h));
+  const targetZoom = Math.min(0.92, width / target.w, Math.max(0.68, height / target.h));
+  const zoom = fitsPair ? pairZoom : targetZoom;
   const centerX = fitsPair ? (left + right) / 2 : target.x + target.w / 2;
   const centerY = fitsPair ? (top + bottom) / 2 : target.y + target.h / 2;
   return { x: size.width / 2 - centerX * zoom, y: size.height / 2 - centerY * zoom, zoom };

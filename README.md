@@ -149,4 +149,4 @@ Clear Flow works with any language that has an active VS Code Language Server pr
 
 ## License
 
-Copyright © 2026 Mayank Raj Anand. All rights reserved. See [LICENSE](LICENSE) for details.
+Copyright © 2026 Mayank Raj Anand. All rights reserved. See the `LICENSE` file included with this extension for details.

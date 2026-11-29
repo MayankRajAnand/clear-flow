@@ -14,11 +14,16 @@ describe('walkthroughViewport', () => {
     expect((730 + target.w) * view.zoom + view.x).toBeCloseTo(688 - 64);
   });
 
-  it('centers a distant target in a narrow panel at the minimum readable zoom', () => {
-    const view = walkthroughViewport({ width: 200, height: 512 }, target, caller);
-    expect(view.zoom).toBe(0.68);
-    expect((target.x + target.w / 2) * view.zoom + view.x).toBeCloseTo(100);
-    expect((target.y + target.h / 2) * view.zoom + view.y).toBeCloseTo(256);
+  it('centers a distant target at readable zoom and scales to fit narrow panels without horizontal clipping', () => {
+    const standard = walkthroughViewport(size, { ...target, h: 900 }, caller);
+    expect(standard.zoom).toBe(0.68);
+    expect((target.x + target.w / 2) * standard.zoom + standard.x).toBeCloseTo(size.width / 2);
+
+    const narrow = walkthroughViewport({ width: 200, height: 512 }, target, caller);
+    expect(narrow.zoom).toBe(0.46875);
+    expect(target.x * narrow.zoom + narrow.x).toBeCloseTo(25);
+    expect((target.x + target.w) * narrow.zoom + narrow.x).toBeCloseTo(200 - 25);
+    expect((target.y + target.h / 2) * narrow.zoom + narrow.y).toBeCloseTo(256);
   });
 
   it('frames an entry card without a caller', () => {
