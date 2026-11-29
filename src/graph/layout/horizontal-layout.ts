@@ -111,7 +111,9 @@ function buildRoute(plan: EdgePlan, cards: Record<string, Box>): Route {
     points,
     path: roundedPath(points),
     label: { x: (exit.x + entry.x) / 2, y: row },
-    labelWidth: Math.min(plan.labelWidth, Math.abs(entry.x - exit.x) - LABEL_CLEARANCE),
+    labelWidth: columnSpan === 1 && cards[edge.to].x > source.x
+      ? Math.min(plan.labelWidth, Math.abs(entry.x - exit.x) - LABEL_CLEARANCE)
+      : plan.labelWidth,
   };
 }
 
@@ -138,7 +140,10 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
     corridors[from + 1].exits.push(exit);
     corridors[to].entries.push(entry);
     // Reserve room for relationship text and a possible walkthrough step badge.
-    const labelWidth = Math.min(380, 64 + (edge.label?.length ?? 0) * 7);
+    const measuredWidth = measure(`edge:${edge.id}`);
+    const labelWidth = measuredWidth !== undefined && Number.isFinite(measuredWidth) && measuredWidth > 0
+      ? measuredWidth
+      : 100 + (edge.label?.length ?? 14) * 8;
     const plan = { edge, columnSpan: Math.abs(to - from), exit, entry, labelWidth, row: 0 };
     plans.push(plan);
 
@@ -146,6 +151,8 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
       corridors[to].labelWidth = Math.max(corridors[to].labelWidth, labelWidth);
       adjacentByColumn[to].push(plan);
     } else {
+      corridors[from + 1].labelWidth = Math.max(corridors[from + 1].labelWidth, labelWidth / 2);
+      corridors[to].labelWidth = Math.max(corridors[to].labelWidth, labelWidth / 2);
       // Put return edges above the cards and long forward edges below them.
       (to <= from ? topRows : bottomRows).push(plan);
     }
@@ -156,7 +163,9 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
     const count = corridor.entries.length + corridor.exits.length;
     const outer = index === 0 || index === columns.length;
     corridor.x = width;
-    const base = outer ? (count ? 36 : 0) : Math.max(92, corridor.labelWidth + LABEL_CLEARANCE);
+    const base = outer
+      ? (count ? Math.max(36, corridor.labelWidth + LABEL_CLEARANCE) : 0)
+      : Math.max(92, corridor.labelWidth + LABEL_CLEARANCE);
     corridor.width = base + count * TRACK_GAP;
     width += corridor.width + (index < columns.length ? CARD_WIDTH : 0);
   }

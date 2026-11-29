@@ -119,6 +119,14 @@ describe('horizontal flow layout', () => {
     expectGeometry(model, layout);
   });
 
+  it('reserves measured label widths for adjacent edges, return edges, and self-loops', () => {
+    const model = graph(['a', 'b'], [['a', 'b'], ['b', 'a'], ['b', 'b']]);
+    const layout = layoutHorizontal(model, (key) => key.startsWith('edge:') ? 800 : 80);
+
+    for (const route of Object.values(layout.routes)) expect(route.labelWidth).toBe(800);
+    expectGeometry(model, layout);
+  });
+
   it('gives parallel edges separate tracks, ports, and labels on dense fan-out and fan-in', () => {
     const leaves = Array.from({ length: 12 }, (_, index) => `leaf-${index}`);
     const links: [string, string][] = leaves.flatMap((id) => [['start', id], ['start', id], [id, 'end']]);

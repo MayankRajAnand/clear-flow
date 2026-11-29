@@ -70,6 +70,7 @@ interface InteractionState {
   openMenu: (e: React.MouseEvent, target: ExplainTarget) => void;
   onHoverNode: (id: string | undefined) => void;
   onHoverEdge: (id: string | undefined) => void;
+  onMeasureEdge: (id: string, width: number) => void;
   onSelectStep: (stepIdx: number) => void;
   isPreview: boolean;
   hasFocus: boolean;
@@ -89,6 +90,7 @@ const InteractionCtx = createContext<InteractionState>({
   openMenu: () => {},
   onHoverNode: () => {},
   onHoverEdge: () => {},
+  onMeasureEdge: () => {},
   onSelectStep: () => {},
   isPreview: false,
   hasFocus: false,
@@ -409,6 +411,15 @@ type RoutedEdge = Edge<RoutedData, 'routed'>;
 /** Renders an edge and keeps its label inside the space reserved by the layout. */
 function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
   const ctx = useContext(InteractionCtx);
+  const labelRef = useRef<HTMLDivElement>(null);
+  const onMeasureEdge = ctx.onMeasureEdge;
+  useLayoutEffect(() => {
+    const label = labelRef.current;
+    if (!label) return;
+    const observer = new ResizeObserver(() => onMeasureEdge(id, label.offsetWidth + 1));
+    observer.observe(label);
+    return () => observer.disconnect();
+  }, [id, onMeasureEdge]);
   const { edge, route, fromNode, toNode } = data!;
   const text = edge.label ?? (edge.kind === 'gap' ? 'Next flow step' : 'Code link');
   const styleClass = edge.kind === 'gap' ? 'edge-gap' : 'edge-verified';
@@ -431,11 +442,11 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
       </g>
       <EdgeLabelRenderer>
         <div
+          ref={labelRef}
           className={`edge-label pill-${edge.kind} ${stateClass} ${bridgeMeta ? 'pill-bridge' : ''} nodrag nopan`.trim()}
           title={`${fromNode?.title ?? ''} → ${toNode?.title ?? ''} (${text})${bridgeMeta ? ` — Connects Q${bridgeMeta.fromChapterNum} to Q${bridgeMeta.toChapterNum}: ${bridgeMeta.toTitle}` : ''} — Right-click for actions`}
           style={{
             transform: `translate(-50%, -50%) translate(${route.label.x}px, ${route.label.y}px)`,
-            maxWidth: route.labelWidth,
             height: EDGE_LABEL_HEIGHT,
           }}
           onMouseEnter={() => ctx.onHoverEdge(id)}
@@ -619,6 +630,7 @@ function Diagram({
   isPreview: boolean;
 }) {
   const [heights, setHeights] = useState<Record<string, number>>({});
+  const [edgeWidths, setEdgeWidths] = useState<Record<string, number>>({});
   const [hoveredNodeId, setHoveredNodeId] = useState<string>();
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>();
   const { getViewport, setViewport } = useReactFlow();
@@ -648,7 +660,7 @@ function Diagram({
   const keys = useMemo(() => model.nodes.map((n) => `card:${n.id}`), [model.nodes]);
   const ready = keys.every((k) => heights[k] !== undefined);
 
-  const L = useMemo(() => layoutHorizontal(model, (k) => heights[k]), [model, heights]);
+  const L = useMemo(() => layoutHorizontal(model, (k) => heights[k] ?? edgeWidths[k]), [model, heights, edgeWidths]);
 
   // Compute active focus set:
   // 1. Hovered edge -> spotlights that single edge and its 2 endpoints.
@@ -706,11 +718,15 @@ function Diagram({
   const onHoverEdge = useCallback((id: string | undefined) => {
     setHoveredEdgeId((prev) => (prev === id ? prev : id));
   }, []);
+  const onMeasureEdge = useCallback((id: string, width: number) => {
+    setEdgeWidths((prev) => prev[`edge:${id}`] === width ? prev : { ...prev, [`edge:${id}`]: width });
+  }, []);
 
   const interactionValue = useMemo<InteractionState>(() => ({
     openMenu,
     onHoverNode,
     onHoverEdge,
+    onMeasureEdge,
     onSelectStep,
     isPreview,
     hasFocus,
@@ -724,7 +740,7 @@ function Diagram({
     nodeChapterMap,
     bridgeEdgeMap,
     entryNodes,
-  }), [openMenu, onHoverNode, onHoverEdge, onSelectStep, isPreview, hasFocus, primaryNodes, highlightedNodes, highlightedEdges, activeStep, steps, model.lanes, orderMap, edgeStepMap, nodeChapterMap, bridgeEdgeMap, entryNodes]);
+  }), [openMenu, onHoverNode, onHoverEdge, onMeasureEdge, onSelectStep, isPreview, hasFocus, primaryNodes, highlightedNodes, highlightedEdges, activeStep, steps, model.lanes, orderMap, edgeStepMap, nodeChapterMap, bridgeEdgeMap, entryNodes]);
 
   const nodes = useMemo<AnyNode[]>(() =>
     model.nodes.map((n) => ({
@@ -802,7 +818,7 @@ function Diagram({
   }, [isPreview, ready, viewportReady, size, frameReadableStart]);
 
   const fullGraphViewport = useRef<Viewport | undefined>(undefined);
-  // Frame the active relationship when it fits and restore the previous view on exit.
+  // Frame the complete active relationship and restore the previous view on exit.
   useEffect(() => {
     if (!ready || !viewportReady || !size.width || !size.height) return;
     if (activeStep === null) {
@@ -820,9 +836,10 @@ function Diagram({
 
     fullGraphViewport.current ??= getViewport();
     const callerBox = st.fromNode ? L.cards[st.fromNode.id] : undefined;
-    const viewport = walkthroughViewport(size, nodeBox, callerBox);
+    const route = st.edge ? L.routes[st.edge.id] : undefined;
+    const viewport = walkthroughViewport(size, nodeBox, callerBox, route);
     void setViewport(viewport, { duration: viewportDuration(280) });
-  }, [activeStep, steps, ready, viewportReady, size, L.cards, getViewport, setViewport]);
+  }, [activeStep, steps, ready, viewportReady, size, L.cards, L.routes, getViewport, setViewport]);
 
   const clearHover = useCallback(() => {
     setHoveredNodeId(undefined);
@@ -875,11 +892,11 @@ function Diagram({
           panOnScroll
           zoomOnScroll
           zoomOnPinch
-          minZoom={0.18}
+          minZoom={0.001}
           maxZoom={2}
           proOptions={{ hideAttribution: true }}
         >
-          <Controls showInteractive={false} fitViewOptions={{ minZoom: 0.18 }} />
+          <Controls showInteractive={false} fitViewOptions={{ minZoom: 0.001 }} />
         </ReactFlow>
       </div>
     </InteractionCtx.Provider>
