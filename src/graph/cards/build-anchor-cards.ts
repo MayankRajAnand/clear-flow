@@ -8,7 +8,7 @@
  */
 import type { CodeIntel, Decl, Env, FlowModel, FlowNode, Inline, Loc, TurnEntry } from '../flow-types.ts';
 import { isCodeFile } from '../is-code-file.ts';
-import { inlines, mask, parseCitation, segment, type Block } from '../markdown/markdown-parser.ts';
+import { inlines, mask, parseCitation, segment, splitFlowArrows, type Block } from '../markdown/markdown-parser.ts';
 
 // Match qualified symbol names and extract possible names from prose labels.
 const IDENTIFIER = /^[A-Za-z_$~][\w$~]*(?:(?:::|\.)[A-Za-z_$~][\w$~]*)*$/;
@@ -82,6 +82,7 @@ function nodeFor(label: string, loc: Loc, stage: number, status: FlowNode['statu
     loc: { path: loc.path, line },
     endLine: decl?.end,
     symbolKind: decl?.symbolKind,
+    ...(decl?.isType && { isType: true }),
     lane: 0,
     stage,
     status,
@@ -102,8 +103,52 @@ function stripLeadingLink(text: Inline[]) {
   return rest;
 }
 
-/** Builds the card preview from Markdown and workspace facts. Verified references can also promote a cited data file. */
+/** Builds the card preview from Markdown and workspace facts. */
 export function buildCards(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'references'>): FlowModel {
+  return buildCardDraft(turn, env, intel).model;
+}
+
+/** A card mention retains the cited line, which can differ from the declaration start. */
+interface Mention {
+  node: FlowNode;
+  line: number;
+}
+
+/** Carries Markdown flow candidates and data citations from the card builder to the edge resolver. */
+export interface CardDraft {
+  turn: TurnEntry;
+  model: FlowModel;
+  sequences: { from: Mention; to: Mention }[];
+  dataLines: Map<string, Set<number>>;
+  referenceIntel?: Pick<CodeIntel, 'references'>;
+}
+
+/** Determines whether a declaration is excluded from runtime reference evidence. */
+export function isTypeNode(node: FlowNode) {
+  return node.isType || node.symbolKind === 'interface' || /\.d\.[cm]?ts$/i.test(node.loc.path);
+}
+
+/** Attributes a reference to the narrowest known card span, leaving equally specific spans ambiguous. */
+export function referenceHolder(nodes: FlowNode[], site: Loc): FlowNode | undefined {
+  let holder: FlowNode | undefined;
+  let width = Infinity;
+  let ambiguous = false;
+  for (const node of nodes) {
+    const end = node.endLine ?? node.loc.line;
+    if (node.loc.path !== site.path || site.line < node.loc.line || site.line > end) continue;
+    const span = end - node.loc.line;
+    if (span === width) ambiguous = true;
+    if (span < width) {
+      holder = node;
+      width = span;
+      ambiguous = false;
+    }
+  }
+  return ambiguous || !holder || isTypeNode(holder) ? undefined : holder;
+}
+
+/** Builds the preview plus the citation information used to resolve edges. */
+export function buildCardDraft(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'references'>): CardDraft {
   const { stages, blocks } = segment(turn.answer);
   const model: FlowModel = {
     question: turn.prompt,
@@ -190,7 +235,7 @@ export function buildCards(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'r
         }
       }
       const code = index === sentences.length - 1 && block.code.length ? block.code : undefined;
-      return { fragment, masked, citations, owner, stage: block.stage, refs, code };
+      return { fragment, masked, citations, owner, block, refs, code };
     });
   }
 
@@ -206,24 +251,29 @@ export function buildCards(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'r
     return section.flatMap(prepareBlock);
   });
 
-  // An arrow can connect a data citation to a bare symbol whose declaration was cited elsewhere.
+  // Find linked cards or unambiguous bare symbols at each arrow endpoint.
   const declarations = [...nodes.values()].filter((node) => node.status === 'resolved');
-  for (const { fragment, masked, citations, refs } of fragments) {
-    if (!fragment.includes('→') || !refs.some(({ data }) => data && !data.promoted)) continue;
-    const endpoints = fragment.split('→');
-    for (const [index, endpoint] of endpoints.entries()) {
+  const arrows = fragments.map(({ fragment, masked, citations }) => {
+    const endpoints = splitFlowArrows(fragment);
+    if (endpoints.length === 1) return [];
+    return endpoints.map((endpoint): Citation[] => {
+      const refs = refsIn(endpoint, citations);
+      if (refs.length) return refs;
       const tokens = inlines(endpoint, masked, () => undefined);
-      if (tokens.some(({ kind }) => kind === 'link')) continue;
+      if (tokens.some(({ kind }) => kind === 'link')) return [];
       const text = tokens.map((token) => token.text).join('').trim();
       const name = withoutArguments(text.replace(/[.!?]$/, ''));
-      if (!IDENTIFIER.test(name)) continue;
+      if (!IDENTIFIER.test(name)) return [];
       const matches = declarations.filter(({ title }) => title === name || shortName(title) === name);
-      if (matches.length !== 1) continue;
-      for (const neighbor of [endpoints[index - 1], endpoints[index + 1]]) {
-        if (!neighbor) continue;
-        for (const { data } of refsIn(neighbor, citations)) {
-          if (data) data.promoted = true;
-        }
+      return matches.length === 1 ? [{ node: matches[0], loc: matches[0].loc, exists: true }] : [];
+    });
+  });
+  // An arrow can connect a data citation to a bare symbol whose declaration was cited elsewhere.
+  for (const endpoints of arrows) {
+    for (const [index, endpoint] of endpoints.entries()) {
+      if (!endpoint.some(({ node }) => node?.status === 'resolved')) continue;
+      for (const { data } of [...(endpoints[index - 1] ?? []), ...(endpoints[index + 1] ?? [])]) {
+        if (data) data.promoted = true;
       }
     }
   }
@@ -234,14 +284,13 @@ export function buildCards(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'r
     for (const data of dataFiles.values()) {
       if (data.promoted) continue;
       data.promoted = [...data.lines].some((line) => references(`${data.loc.path}#${line}`).some((site) =>
-        declarations.some((node) => node.loc.path === site.path && node.loc.line <= site.line
-          && site.line <= (node.endLine ?? node.loc.line))));
+        referenceHolder(declarations, site)));
     }
   }
 
   // Now that data promotion is settled, attach bullets and emit cards in first-citation order.
   const orderedCards = new Set<FlowNode>();
-  for (const { fragment, masked, citations, refs, owner, stage, code } of fragments) {
+  for (const { fragment, masked, citations, refs, owner, block: { stage }, code } of fragments) {
     const cards = new Map<FlowNode, NonNullable<Citation['site']>[]>();
     for (const ref of refs) {
       let node = ref.node;
@@ -283,5 +332,50 @@ export function buildCards(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel, 'r
   model.nodes = [...orderedCards];
   if (model.nodes.length) model.lanes = [''];
   model.notCode = [...dataFiles.values()].filter((data) => !data.promoted).map(({ label, loc }) => ({ label, loc }));
-  return model;
+
+  const sequences: CardDraft['sequences'] = [];
+  let previous: { mention: Mention; block: Block } | undefined;
+  /** Records a possible transition. The edge resolver decides whether a gap is justified. */
+  function link(from: Mention | undefined, to: Mention | undefined) {
+    if (from && to && from.node !== to.node) sequences.push({ from, to });
+  }
+
+  /** Maps citations to cards after data-file promotion has finished. */
+  function mentions(refs: Citation[]): Mention[] {
+    return refs.flatMap(({ node, data, loc }) => {
+      const card = node ?? data?.node;
+      return card ? [{ node: card, line: loc.line }] : [];
+    });
+  }
+
+  for (const [index, { refs, block, owner }] of fragments.entries()) {
+    const endpoints = arrows[index].map(mentions);
+    const cited = endpoints.length ? endpoints.flat() : mentions(refs);
+    const prior = previous?.block;
+    if (!cited.length) {
+      if (block.kind === 'para' && prior?.stage === block.stage && prior.kind !== 'para') previous = undefined;
+      continue;
+    }
+    const sequence = prior && (prior.stage === block.stage
+      ? (block.kind === 'ordered' && prior.kind === 'ordered')
+        || (block.kind === 'unordered' && block.introColon && prior.kind === 'unordered' && prior.introColon)
+        || (block.kind === 'para' && prior.kind === 'para' && stages[block.stage].numbered)
+      : block.stage === prior.stage + 1 && stages[block.stage].numbered && stages[prior.stage].numbered);
+    if (owner && block.kind === 'unordered') {
+      for (const mention of endpoints.length ? cited.slice(0, 1) : cited) link({ node: owner, line: owner.loc.line }, mention);
+    } else {
+      if (sequence) link(previous?.mention, cited[0]);
+      if (!endpoints.length && (sequence || block.kind === 'ordered')) {
+        for (let i = 1; i < cited.length; i++) link(cited[i - 1], cited[i]);
+      }
+    }
+    for (let i = 1; i < endpoints.length; i++) link(endpoints[i - 1].at(-1), endpoints[i][0]);
+    previous = { mention: cited.at(-1)!, block };
+  }
+
+  const dataLines = new Map<string, Set<number>>();
+  for (const data of dataFiles.values()) {
+    if (data.node) dataLines.set(data.node.id, data.lines);
+  }
+  return { turn, model, sequences, dataLines, referenceIntel: intel };
 }

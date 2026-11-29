@@ -104,17 +104,36 @@ Configure Clear Flow under **Settings (`Cmd+,` / `Ctrl+,`) → Extensions → Cl
 ## Requirements & Language Support
 
 - **VS Code** `1.90.0` or newer
-- **Python 3** available on `PATH` (`python3` on macOS/Linux, `python` on Windows) for the lightweight stdlib-only turn-capture hook script
 - **Active VS Code Language Extension** for the languages in your repository so Call Hierarchy, Implementations, and References can be verified:
+
+<details>
+<summary><strong>Supported languages &amp; recommended VS Code extensions</strong></summary>
+
+Clear Flow works with any language that has an active VS Code Language Server providing Document Symbols, Call Hierarchy, Implementations, and/or References:
 
 | Language | Recommended VS Code Extension |
 | :--- | :--- |
 | **TypeScript / JavaScript** | Built-in to VS Code (zero setup) |
+| **HTML / CSS / SCSS / Less** | Built-in to VS Code *(Symbols &amp; References)* |
 | **Python** | Python (`ms-python.python` + Pylance) |
 | **C / C++** | C/C++ (`ms-vscode.cpptools`) or `clangd` |
-| **Rust** | `rust-analyzer` |
+| **Rust** | `rust-analyzer` (`rust-lang.rust-analyzer`) |
 | **Go** | Go (`golang.go` / `gopls`) |
 | **Java** | Language Support for Java (`redhat.java`) |
+| **Vue / Svelte / Astro** | Vue - Official (`Vue.volar`), Svelte (`svelte.svelte-vscode`), Astro (`astro-build.astro-vscode`) |
+| **C#** | C# Dev Kit (`ms-dotnettools.csdevkit`) or C# (`ms-dotnettools.csharp`) |
+| **Kotlin / Scala** | Kotlin (`fwcd.kotlin`), Scala (Metals) (`scalameta.metals`) |
+| **Swift / Objective-C** | Swift (`sswg.swift-lang`), C/C++ (`ms-vscode.cpptools`) or `clangd` |
+| **Dart** | Dart (`Dart-Code.dart-code`) |
+| **Ruby / PHP / Lua** | Ruby LSP (`Shopify.ruby-lsp`), PHP Intelephense (`bmewburn.vscode-intelephense-client`), Lua (`sumneko.lua`) |
+| **Elixir / Erlang / Haskell / Clojure** | ElixirLS (`JakeBecker.elixir-ls`), Erlang LS (`erlang-ls.erlang-ls`), Haskell (`haskell.haskell`), Calva (`betterthantomorrow.calva`) |
+| **Zig / R / Julia** | Zig (`ziglang.vscode-zig`), R (`REditorSupport.r`), Julia (`julialang.language-julia`) |
+| **Shell / PowerShell** | Bash IDE (`mads-hartmann.bash-ide-vscode`), PowerShell (`ms-vscode.PowerShell`) |
+| **SQL / GraphQL / Protobuf / Terraform** | SQLTools (`mtxr.sqltools`), GraphQL (`GraphQL.vscode-graphql`), Protobuf (`zxh404.vscode-proto3`), HashiCorp Terraform (`hashicorp.terraform`) |
+
+**Quick self-check:** Open a source file in your language and right-click a function name. If **Show Call Hierarchy** and **Find All References** appear in the context menu, Clear Flow can verify edges for that language.
+
+</details>
 
 > **Tip:** Even if a language has no active language server installed, Clear Flow still builds cards from the AI answer's file links, attaches sentence bullets, and connects consecutive steps with dotted `gap` arrows.
 

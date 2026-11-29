@@ -20,6 +20,11 @@ export interface Block {
   introColon: boolean;
 }
 
+/** Splits masked prose on a Unicode arrow or a spaced ASCII arrow such as `A -> B`. */
+export function splitFlowArrows(text: string) {
+  return text.split(/→|(?<=\s)->(?=\s)/);
+}
+
 // Markdown heading, such as "## Introduction". Captures the # marks and the title separately.
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 // Numbered heading title, such as "1. Analysis", "1) Analysis", or "Step 2".

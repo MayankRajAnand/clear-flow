@@ -70,6 +70,8 @@ export interface FlowNode {
   status: 'resolved' | 'site' | 'unresolved';
   /** Semantic kind of the node (`interface`, `class`, `function`, `method`, `variable`, or `data` for connected non-code files). */
   symbolKind?: NodeSymbolKind;
+  /** True for a declaration that only exists at type-check time. */
+  isType?: boolean;
   step?: string;
   bullets: Bullet[];
   /** Single-caller helpers folded into this card (`A → B → A`). */

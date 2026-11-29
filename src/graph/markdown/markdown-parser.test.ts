@@ -1,7 +1,16 @@
 // markdown-parser.test.ts verifies answer segmentation, inline Markdown, and file citations.
 
 import { describe, expect, it } from 'vitest';
-import { inlines, mask, parseTarget, segment } from './markdown-parser.ts';
+import { inlines, mask, parseTarget, segment, splitFlowArrows } from './markdown-parser.ts';
+
+describe('splitFlowArrows', () => {
+  it('splits flow arrows in prose and keeps operators and masked Markdown intact', () => {
+    const { text } = mask('[left -> right](src/a->b.ts) with `a → b` and ptr->member ⇒ result');
+
+    expect(splitFlowArrows(text)).toEqual([text]);
+    expect(splitFlowArrows('A→B -> C').map((part) => part.trim())).toEqual(['A', 'B', 'C']);
+  });
+});
 
 describe('segment', () => {
   it('splits prose, headings and lists and attaches fenced code to the preceding block', () => {
