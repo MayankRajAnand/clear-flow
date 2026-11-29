@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentProvider, TurnLog } from '../graph/flow-types.ts';
-import { LINK_INSTRUCTION, readTranscript } from './read-transcript-turns.ts';
+import { LINK_INSTRUCTION, originalPrompt, readTranscript } from './read-transcript-turns.ts';
 import { saveTurn, sessionKey } from './turn-storage.ts';
 
 let bundle: string;
@@ -72,6 +72,25 @@ function payload(hook_event_name: string, details: object = {}) {
 }
 
 describe('agent capture CLI', () => {
+  it('recovers the question from prompts wrapped by the Copilot transformer or the Codex IDE extension', () => {
+    expect(originalPrompt(`How does auth work?\n\n${LINK_INSTRUCTION}`)).toBe('How does auth work?');
+    expect(originalPrompt('# Context from my IDE setup:\n\n## Active file: src/App.ts\n\n## My request for Codex:\nHow does auth work?\n'))
+      .toBe('How does auth work?');
+    expect(originalPrompt('# Heading\n## My request for Codex:\nkept')).toBe('# Heading\n## My request for Codex:\nkept');
+  });
+
+  it('keeps the prompt intact when the IDE wrapper is renamed, malformed or empty', () => {
+    const wrapped = (heading: string, request: string) =>
+      `# Context from my IDE setup:\r\n\r\n## Active file: a.ts\r\n\r\n${heading}\r\n${request}`;
+    expect(originalPrompt(wrapped('## My request for Codex:', 'Why?'))).toBe('Why?');
+    expect(originalPrompt(wrapped('## My request for Claude:', 'Why?'))).toBe('Why?');
+    expect(originalPrompt(`${wrapped('## My request for Codex:', 'Why?')}\n\n${LINK_INSTRUCTION}`)).toBe('Why?');
+    const noRequest = '# Context from my IDE setup:\n\n## Active file: a.ts';
+    expect(originalPrompt(noRequest)).toBe(noRequest);
+    const emptyRequest = '# Context from my IDE setup:\n\n## My request for Codex:\n';
+    expect(originalPrompt(emptyRequest)).toBe(emptyRequest.trim());
+  });
+
   it('appends instructions to the transformed Copilot prompt only once', async () => {
     const data = { prompt: 'Original', transformedPrompt: 'With context' };
     await expect(invoke('copilot', data, 'userPromptTransformed')).resolves.toEqual({

@@ -30,7 +30,7 @@ Works seamlessly with your existing AI coding workflow:
 - **Claude Code** (VS Code extension & CLI)
 - **OpenAI Codex** (VS Code extension & CLI)
 
-On workspace open, Clear Flow configures lightweight local turn-capture hooks (`.github/hooks/clear-flow.json`, `.claude/settings.local.json`, `.codex/hooks.json`) and automatically hides them in `.git/info/exclude` so your `git status` stays **100% clean**.
+On workspace open, Clear Flow configures lightweight local turn-capture hooks (`.github/hooks/clear-flow.json`, `.claude/settings.local.json`, `.codex/hooks.json`) and automatically hides them in `.git/info/exclude` so your `git status` stays **100% clean**. See [Agent Setup](#agent-setup) for the one extra step Claude Code and Codex need.
 
 ### 2. LSP-Verified Code Evidence Ladder
 Clear Flow never takes an AI agent's word for how two functions connect. It queries VS Code's active language servers (`DocumentSymbol`, `CallHierarchy`, `Implementation`, `Reference`, and `Definition` providers) and labels every connection with real code evidence:
@@ -65,15 +65,57 @@ Click **▶ Step-by-Step Walkthrough** in the header (or click any **`Step N`** 
 
 ## Quick Start
 
-1. **Open any project folder** in VS Code.
-2. When prompted (*"Enable Clear Flow AI agent hooks for this workspace?"*), click **Enable** (or run the command **`Clear Flow: Enable AI Agent Hooks for Workspace`** from the Command Palette `Cmd+Shift+P` / `Ctrl+Shift+P`).
-3. Open **GitHub Copilot Chat** (in **Agent** mode), **Claude Code**, or **OpenAI Codex** and ask how any feature, request flow, or module works.
-4. When the answer finishes, click **Visualize Code Flow** in the notification toast — or click the **Visualize Code Flow** hierarchy icon in the top-right of the Chat panel title bar.
-5. **Explore your code flow:**
+1. **Open a Git repository folder** in VS Code and trust the workspace.
+2. When prompted (*"Enable Clear Flow in …?"*), click **Enable** (or run **`Clear Flow: Enable AI Agent Hooks for Workspace`** from the Command Palette `Cmd+Shift+P` / `Ctrl+Shift+P`).
+3. Do the one-time step for your agent in [Agent Setup](#agent-setup).
+4. Open **GitHub Copilot Chat** (in **Agent** mode), **Claude Code**, or **OpenAI Codex** and ask how any feature, request flow, or module works.
+5. When the answer finishes, click **Visualize Code Flow** in the notification toast — or click the **Visualize Code Flow** hierarchy icon in the top-right of the Chat panel title bar.
+6. **Explore your code flow:**
    - **Click** any symbol title, `file:line` subtitle, bullet citation, folded helper call, or solid edge label to jump straight to that line in the editor.
    - **Click `▶ Step-by-Step Walkthrough`** to step through the execution order (`Step 1` → `Step 2` → …).
    - **Right-click** any card or edge pill to **✦ Explain with AI** or copy its Markdown summary.
    - **Click `Copy Mermaid`** in the header to export a verified Mermaid flowchart for your PR or documentation.
+
+---
+
+## Agent Setup
+
+Clear Flow captures answers through each agent's official hooks. Questions asked before setup are not captured.
+
+| Agent | One-time step |
+| :--- | :--- |
+| **GitHub Copilot** | None. Clear Flow turns on VS Code's `chat.useHooks` setting for you. |
+| **Claude Code** | Start a **new** Claude Code chat after enabling. Claude Code loads hooks when a session starts. |
+| **OpenAI Codex** | Approve the hooks once per repository with the Codex CLI (steps below). |
+
+### Approving the Codex hooks
+
+Codex runs a repository's `.codex/hooks.json` only after you review and approve it. The Codex VS Code extension has no approval screen yet, so use the Codex CLI once. It shares its settings with the VS Code extension.
+
+1. Install the CLI if `codex --version` fails: `npm install -g @openai/codex` or `brew install --cask codex`.
+2. Open a terminal at the repository root and run `codex`. Sign in and trust the folder if asked.
+3. Type `/hooks` and approve the two hooks labeled **Clear Flow: capture turn** (`UserPromptSubmit` and `Stop`). Exit with `Ctrl+C`.
+4. Start a new Codex chat in VS Code.
+
+Clicking the Clear Flow icon in the Codex panel shows these steps until the first Codex answer is captured.
+
+Clear Flow never edits Codex's approvals (`~/.codex/config.toml`) itself. Its hooks always run the same fixed command, so updating Clear Flow does not ask you to approve them again. Codex asks again only if the command changes, for example after moving or reinstalling VS Code.
+
+### Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| The Clear Flow window says **Enable Clear Flow Hooks** | Click **Enable Agent Hooks**. Hooks need a trusted workspace whose folder is the root of a Git repository. |
+| Codex answers never appear | Approve the hooks with `/hooks` as above, then start a new Codex chat. |
+| Claude Code answers never appear | Start a new Claude Code chat so it reloads `.claude/settings.local.json`. |
+| Copilot answers never appear | Update VS Code and Copilot Chat, make sure `chat.useHooks` is enabled (your organization can turn it off), and use Agent mode. |
+
+### Removing hooks
+
+- **`Clear Flow: Remove AI Agent Hooks & Local Data`** removes only Clear Flow's entries from the three hook files (your own hooks stay), its `.git/info/exclude` lines, and its captured flows.
+- **Uninstalling the extension** does the same for every repository Clear Flow set up.
+- Approvals you gave inside Codex stay in Codex's own settings; manage them with `/hooks`. Nothing runs without Clear Flow's hook entries.
+- **Reinstalling** asks for your consent again before writing any hook. If the hook command is unchanged, Codex treats it as already approved.
 
 ---
 
@@ -86,6 +128,7 @@ Open the Command Palette (`Cmd+Shift+P` on macOS / `Ctrl+Shift+P` on Windows & L
 | `clearFlow.openFlow` | **Clear Flow: Visualize Code Flow** | Opens the interactive flow diagram for the latest captured AI explanation (also available as a button in the Chat panel title bar). |
 | `clearFlow.selectTurn` | **Clear Flow: Select Captured Flow...** | Browse and open any of the last 100 captured Q&A turns in the current workspace. |
 | `clearFlow.setupHooks` | **Clear Flow: Enable AI Agent Hooks for Workspace (Copilot, Claude, Codex)** | Configures local lifecycle hooks for GitHub Copilot, Claude Code, and OpenAI Codex and adds them to `.git/info/exclude`. |
+| `clearFlow.cleanupHooks` | **Clear Flow: Remove AI Agent Hooks & Local Data** | Removes Clear Flow's hook entries, exclude lines, and captured flows from this workspace (see [Removing hooks](#removing-hooks)). |
 
 ---
 

@@ -12,8 +12,8 @@
  * 4. Serves 1-click Verified Mermaid export and 1-hop context-curated "Explain with AI" prompts.
  */
 import * as vscode from 'vscode';
-import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { buildCardDraft, isTypeNode, referenceHolder, type CardDraft } from '../graph/cards/build-anchor-cards.ts';
 import { completeGraph } from '../graph/flow-graph-builder.ts';
@@ -23,11 +23,11 @@ import type {
 } from '../graph/flow-types.ts';
 import { isCodeFile } from '../graph/is-code-file.ts';
 import { mask, normalizeFsPath, parseTarget, segment } from '../graph/markdown/markdown-parser.ts';
-import type { ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from '../webview/messages.ts';
+import type { EmptyStateInfo, ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from '../webview/messages.ts';
 import { originalPrompt } from '../hooks/read-transcript-turns.ts';
 import { combineSessionTurns, groupSessionTurns } from './group-session-turns.ts';
 import { clearFlowStorageRoot, forgetRepo, recordInstallation } from './install-registry.ts';
-import { ensureGitExclude, installRepoHooks, isHookInstalled, removeRepoHooks, resolveGitDir, type HookSetup } from './workspace-setup.ts';
+import { ensureGitExclude, hasManagedHooks, installRepoHooks, isHookInstalled, removeRepoHooks, resolveGitDir, type HookSetup } from './workspace-setup.ts';
 
 const ACTION_LABEL = 'Visualize Code Flow';
 const APPROVED_KEY = 'clearFlow.hooksApproved:';
@@ -75,6 +75,8 @@ interface PanelTab {
   isPreview?: boolean;
   activeLogFile?: string;
   provider?: AgentProvider;
+  /** Why the tab has no diagram yet, shown until a model arrives. */
+  empty?: EmptyStateInfo;
 }
 
 const panels = new Map<string, PanelTab>();
@@ -103,16 +105,24 @@ export function activate(ctx: vscode.ExtensionContext) {
   statusBarItem.command = 'clearFlow.openFlow';
   statusBarItem.show();
 
+  /** Updates the diagram-less Clear Flow window with what the user needs to do next. */
+  const refreshEmpty = async (tab = panels.get('pending')) => {
+    if (!tab || tab.current) return;
+    tab.empty = await emptyState(ctx, logsDir, tab.provider);
+    postToTab(tab, { type: 'empty', state: tab.empty });
+  };
+
+  /** Opens the Clear Flow window explaining why there is no diagram yet and how to get one. */
+  const showEmpty = async (provider?: AgentProvider) => {
+    const tab = show('pending', ctx);
+    tab.provider = provider;
+    await refreshEmpty(tab);
+  };
+
   const openTurnPicker = async (placeHolder: string) => {
     const summaries = readTurnSummaries(ctx, logsDir);
     if (!summaries.length) {
-      const action = await vscode.window.showInformationMessage(
-        'Clear Flow: No captured AI answers yet. Ask Copilot, Claude Code, or Codex a code question, or check hook setup.',
-        'Setup Hooks',
-      );
-      if (action === 'Setup Hooks') {
-        await ensureWorkspaceHooks(ctx, logsDir, true);
-      }
+      await showEmpty();
       return;
     }
     const openFiles = new Set([...panels.values()].map((t) => t.activeLogFile));
@@ -152,7 +162,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       await render(target, tabKey, cacheDir, ctx);
       return;
     }
-    await openTurnPicker(`No captured ${PROVIDER_LABELS[provider]} flows yet — select a flow from another agent`);
+    await showEmpty(provider);
   };
 
   ctx.subscriptions.push(
@@ -163,9 +173,9 @@ export function activate(ctx: vscode.ExtensionContext) {
         const { tabKey } = resolveSessionGroup(target);
         await render(target, tabKey, cacheDir, ctx);
       } else {
-        show('pending', ctx);
-        postLoading();
+        await showEmpty();
         await ensureWorkspaceHooks(ctx, logsDir, false);
+        await refreshEmpty();
       }
     }),
     vscode.commands.registerCommand('clearFlow.openCopilotFlow', () => openProviderFlow('copilot')),
@@ -176,6 +186,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand('clearFlow.setupHooks', async () => {
       await ensureWorkspaceHooks(ctx, logsDir, true);
+      await refreshEmpty();
     }),
     vscode.commands.registerCommand('clearFlow.cleanupHooks', async () => {
       const folders = vscode.workspace.workspaceFolders ?? [];
@@ -197,10 +208,12 @@ export function activate(ctx: vscode.ExtensionContext) {
           // Ignore missing or busy directories.
         }
       }
-      try {
-        rmSync(join(clearFlowStorageRoot(logsDir), 'run-hook.cmd'), { force: true, maxRetries: 3, retryDelay: 100 });
-      } catch {
-        // Ignore if not present.
+      for (const file of ['run-hook.cmd', HOOK_SCRIPT]) {
+        try {
+          rmSync(join(clearFlowStorageRoot(logsDir), file), { force: true, maxRetries: 3, retryDelay: 100 });
+        } catch {
+          // A running hook may hold the file on Windows; it is replaced on the next setup.
+        }
       }
       for (const tab of [...panels.values()]) tab.panel.dispose();
       modelCache.clear();
@@ -209,8 +222,10 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void ensureWorkspaceHooks(ctx, logsDir, false);
     }),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => {
-      void ensureWorkspaceHooks(ctx, logsDir, false);
+    vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+      void refreshEmpty();
+      await ensureWorkspaceHooks(ctx, logsDir, false);
+      await refreshEmpty();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('clearFlow.layers')) {
@@ -234,9 +249,30 @@ function resolveLogsDir(ctx: vscode.ExtensionContext): string {
   return join(base.fsPath, 'clear-flow', 'logs');
 }
 
-/** Resolves the bundled zero-dependency turn-capture script (`dist/hook-capture.cjs`). */
-function hookScriptPath(ctx: vscode.ExtensionContext): string {
-  return ctx.asAbsolutePath(join('dist', 'hook-capture.cjs'));
+const HOOK_SCRIPT = 'hook-capture.cjs';
+
+/**
+ * The turn-capture script that hook commands run, kept at a fixed path in Clear Flow's storage.
+ * Codex trusts a hook by a hash of its command, so a command naming the versioned extension folder
+ * would need re-approval after every Clear Flow update.
+ */
+function hookScriptPath(logsDir: string): string {
+  return join(clearFlowStorageRoot(logsDir), HOOK_SCRIPT);
+}
+
+/** Refreshes the stable copy of the bundled `dist/hook-capture.cjs`, replacing it atomically for running hooks. */
+function stageHookScript(ctx: vscode.ExtensionContext, logsDir: string): string {
+  const target = hookScriptPath(logsDir);
+  const source = ctx.asAbsolutePath(join('dist', HOOK_SCRIPT));
+  if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) return target;
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    copyFileSync(source, temp);
+    renameSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return target;
 }
 
 /** Reads the user's configured list of AI agents to install local hooks for. */
@@ -275,7 +311,13 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
     return;
   }
 
-  const scriptPath = hookScriptPath(ctx);
+  let scriptPath: string;
+  try {
+    scriptPath = stageHookScript(ctx, logsDir);
+  } catch (err) {
+    if (explicit) void vscode.window.showErrorMessage(`Clear Flow: Could not prepare the hook script: ${(err as Error).message}`);
+    return;
+  }
   let gitFolders = 0;
 
   for (const folder of folders) {
@@ -301,7 +343,8 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
     const approved = ctx.workspaceState.get<boolean>(APPROVED_KEY + root, false);
     const declined = ctx.workspaceState.get<boolean>(DECLINED_KEY + root, false);
 
-    if (approved && !explicit) {
+    // Refresh only hooks that are still there; if they were removed (by the user or an uninstall), ask again.
+    if (approved && !explicit && hasManagedHooks(root)) {
       try {
         await installRepoHooks({ ...setup, trusted: vscode.workspace.isTrusted });
         recordInstallation(root, clearFlowStorageRoot(logsDir));
@@ -328,7 +371,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
         if (providers.includes('copilot')) await enableChatHooksSetting(folder.uri);
         await ctx.workspaceState.update(APPROVED_KEY + root, true);
         await ctx.workspaceState.update(DECLINED_KEY + root, false);
-        void vscode.window.showInformationMessage(`Clear Flow enabled for "${folder.name}". Ask ${agentList} any code question!`);
+        void showEnabledMessage(folder.name, providers);
       } catch (err) {
         void vscode.window.showErrorMessage(`Clear Flow: Failed to write hooks in "${folder.name}": ${(err as Error).message}`);
       }
@@ -339,6 +382,75 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
 
   if (explicit && gitFolders === 0) {
     void vscode.window.showWarningMessage('Clear Flow: Hook setup requires a workspace folder at the root of a Git repository.');
+  }
+}
+
+/** Confirms setup and tells the user the one extra step Claude Code or Codex needs before capture works. */
+async function showEnabledMessage(folderName: string, providers: readonly AgentProvider[]) {
+  const notes = [
+    providers.includes('claude') ? 'Start a new Claude Code chat so it loads the hooks.' : '',
+    providers.includes('codex') ? 'Codex needs a one-time hook approval.' : '',
+  ].filter(Boolean).join(' ');
+  const action = providers.includes('codex') ? 'Codex Setup Steps' : undefined;
+  const choice = await vscode.window.showInformationMessage(
+    `Clear Flow is enabled in "${folderName}". ${notes || 'Ask your agent a code question.'}`,
+    ...(action ? [action] : []),
+  );
+  if (choice === action) await vscode.commands.executeCommand('clearFlow.openCodexFlow');
+}
+
+/** What the user does next for each agent once hooks are installed. Codex is the only one needing an extra approval. */
+function setupSteps(provider: AgentProvider | undefined, providers: readonly AgentProvider[]): string[] {
+  // Codex runs a project's hooks only after the user approves them in the Codex CLI, once per repository.
+  const codex = [
+    'Install the Codex CLI if `codex --version` fails: `npm install -g @openai/codex` or `brew install --cask codex`.',
+    'Open a terminal at this repository\'s root and run `codex`. Sign in and trust the folder if asked.',
+    'Type `/hooks`, then approve the two hooks labeled “Clear Flow: capture turn” (UserPromptSubmit and Stop). Exit with Ctrl+C.',
+    'Start a new Codex chat in VS Code and ask your question.',
+  ];
+  if (provider === 'codex') return codex;
+  if (provider === 'claude') return ['Start a new Claude Code chat so it loads the hooks, then ask your question.'];
+  if (provider === 'copilot') return ['Ask GitHub Copilot Chat (Agent mode) a question about your code.'];
+  const summary: Record<AgentProvider, string> = {
+    copilot: 'Copilot: ask in Copilot Chat (Agent mode).',
+    claude: 'Claude Code: start a new chat so it loads the hooks.',
+    codex: 'Codex: approve the hooks once with the Codex CLI. Click the Clear Flow icon in the Codex panel for the steps.',
+  };
+  return providers.map((p) => summary[p]);
+}
+
+/** Explains why the Clear Flow window has no diagram yet and what to do about it. */
+async function emptyState(ctx: vscode.ExtensionContext, logsDir: string, provider?: AgentProvider): Promise<EmptyStateInfo> {
+  const base = { agent: provider && PROVIDER_LABELS[provider], otherFlows: readTurnSummaries(ctx, logsDir).length };
+  if (!vscode.workspace.isTrusted) return { ...base, reason: 'untrusted', steps: [] };
+  let repos = 0;
+  const enabled = new Set<AgentProvider>();
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const repoRoot = folder.uri.fsPath;
+    if (!(await resolveGitDir(repoRoot))) continue;
+    repos++;
+    const providers = provider ? [provider] : configuredProviders(folder.uri);
+    for (const p of providers) enabled.add(p);
+    if (!isHookInstalled({ repoRoot, logDir: logsDir, scriptPath: hookScriptPath(logsDir), providers })) {
+      return { ...base, reason: 'hooks-off', steps: [] };
+    }
+  }
+  if (!repos) return { ...base, reason: 'no-repo', steps: [] };
+  return { ...base, reason: 'idle', steps: setupSteps(provider, [...enabled]) };
+}
+
+/** Reuses an open diagram-less Clear Flow window for `tabKey`, so opening a flow does not leave an empty tab behind. */
+function adoptPendingTab(tabKey: string) {
+  const pendingTab = panels.get('pending');
+  if (!pendingTab || tabKey === 'pending') return;
+  const groupTab = panels.get(tabKey);
+  if (groupTab) {
+    if (pendingTab.panel.visible) groupTab.panel.reveal(pendingTab.panel.viewColumn, true);
+    pendingTab.panel.dispose();
+  } else {
+    panels.delete('pending');
+    pendingTab.tabKey = tabKey;
+    panels.set(tabKey, pendingTab);
   }
 }
 
@@ -463,19 +575,8 @@ function watchLogsAndPending(
       if (!built || built.nodes.length === 0) return;
 
       const { tabKey, combinedLog } = resolveSessionGroup(newest);
-      // If a pending tab is waiting for the latest build, migrate it to `tabKey`.
-      const pendingTab = panels.get('pending');
-      if (pendingTab) {
-        const groupTab = panels.get(tabKey);
-        if (groupTab) {
-          if (pendingTab.panel.visible) groupTab.panel.reveal(pendingTab.panel.viewColumn, true);
-          pendingTab.panel.dispose();
-        } else {
-          panels.delete('pending');
-          pendingTab.tabKey = tabKey;
-          panels.set(tabKey, pendingTab);
-        }
-      }
+      // A Clear Flow window waiting for the latest answer becomes that answer's tab.
+      adoptPendingTab(tabKey);
 
       const existingGroupTab = panels.get(tabKey);
       if (existingGroupTab) {
@@ -797,6 +898,7 @@ async function ensureModelBuilt(
 
 /** Renders `file` into its resolved webview tab, serving from cache or streaming preview -> verified model. */
 async function render(file: string, tabKey: string, cacheDir: string, ctx: vscode.ExtensionContext) {
+  adoptPendingTab(tabKey);
   const tab = show(tabKey, ctx);
   const { combinedLog } = resolveSessionGroup(file);
   tab.provider = combinedLog.provider;
@@ -1691,8 +1793,14 @@ function show(tabKey: string, ctx: vscode.ExtensionContext): PanelTab {
     if (msg.type === 'ready') {
       postCurrentModel(tab);
       postToTab(tab, { type: 'loading', status: loadingStatus });
+      if (!tab.current && tab.empty) postToTab(tab, { type: 'empty', state: tab.empty });
     } else if (msg.type === 'waitLatest' && loadingStatus.active && loadingStatus.step === 1) {
       await vscode.commands.executeCommand('clearFlow.openFlow');
+    } else if (msg.type === 'setupHooks' || msg.type === 'selectTurn') {
+      await vscode.commands.executeCommand(`clearFlow.${msg.type}`);
+    } else if (msg.type === 'trustWorkspace') {
+      await vscode.commands.executeCommand('workbench.trust.manage');
+
     } else if (msg.type === 'open' && typeof msg.loc?.path === 'string' && Number.isInteger(msg.loc.line) && msg.loc.line >= 1) {
       await openLoc(msg.loc);
     } else if (msg.type === 'copy') {

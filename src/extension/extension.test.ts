@@ -1,7 +1,7 @@
 // Unit tests for the VS Code extension host (src/extension/extension.ts):
 // verifies parallel symbol resolution, 3-phase LSP code intelligence, cross-platform Windows/POSIX path normalization,
 // session tab grouping across history eviction, bounded disk caching, Mermaid export, and 1-hop AI explain prompts.
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -123,6 +123,7 @@ import { completeGraph } from '../graph/flow-graph-builder.ts';
 import type { TurnLog } from '../graph/flow-types.ts';
 import { normalizeFsPath } from '../graph/markdown/markdown-parser.ts';
 import { LINK_INSTRUCTION } from '../hooks/read-transcript-turns.ts';
+import { installRepoHooks } from './workspace-setup.ts';
 import {
   activate,
   classifyReferenceLine,
@@ -818,6 +819,68 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
       expect(readActivePendingPrompt(pendingDir, now, 'codex')).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('opens the Clear Flow window with the next step for an agent instead of an empty QuickPick', async () => {
+    const { execFileSync } = await import('node:child_process');
+    execFileSync('git', ['-C', temp, 'init', '--quiet']);
+    const storage = mkdtempSync(join(tmpdir(), 'clear-flow-storage-'));
+    const logsDir = join(storage, 'clear-flow', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(
+      join(logsDir, '0001764393600000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json'),
+      JSON.stringify({ prompt: 'Copilot Q', answer: 'Answer', cwd: temp, provider: 'copilot' }),
+    );
+
+    const postMessage = vi.fn().mockResolvedValue(true);
+    const onDidDispose = vi.fn();
+    const panel = {
+      reveal: vi.fn(),
+      dispose: vi.fn(),
+      webview: { postMessage, onDidReceiveMessage: vi.fn(), asWebviewUri: vi.fn(), cspSource: 'webview:' },
+      onDidChangeViewState: vi.fn(),
+      onDidDispose,
+    };
+    vi.mocked(vscode.window.createWebviewPanel).mockReturnValue(panel as unknown as vscode.WebviewPanel);
+    vi.mocked(vscode.window.showQuickPick).mockClear();
+    const context = {
+      storageUri: vscode.Uri.file(storage),
+      extensionUri: vscode.Uri.file(temp),
+      extensionMode: vscode.ExtensionMode.Test,
+      asAbsolutePath: (rel: string) => join(temp, rel),
+      workspaceState: { get: vi.fn(), update: vi.fn() },
+      subscriptions: [] as vscode.Disposable[],
+    };
+    vi.mocked(vscode.commands.registerCommand).mockClear();
+    mkdirSync(join(temp, 'dist'), { recursive: true });
+    writeFileSync(join(temp, 'dist', 'hook-capture.cjs'), '// hook v2');
+
+    try {
+      activate(context as unknown as vscode.ExtensionContext);
+      // Hooks run a stable copy of the script, so updating Clear Flow never changes a hook command Codex approved.
+      expect(readFileSync(join(storage, 'clear-flow', 'hook-capture.cjs'), 'utf8')).toBe('// hook v2');
+      const openCodex = vi.mocked(vscode.commands.registerCommand).mock.calls
+        .find(([name]) => name === 'clearFlow.openCodexFlow')?.[1];
+
+      await openCodex!();
+      expect(vscode.window.showQuickPick).not.toHaveBeenCalled();
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: 'empty', state: { reason: 'hooks-off', agent: 'Codex', steps: [], otherFlows: 1 },
+      });
+
+      // With hooks installed, the window walks the user through Codex's one-time hook approval.
+      await installRepoHooks({
+        repoRoot: temp, logDir: logsDir, scriptPath: join(storage, 'clear-flow', 'hook-capture.cjs'), providers: ['codex'], trusted: true,
+      });
+      await openCodex!();
+      const { state } = postMessage.mock.calls.at(-1)![0];
+      expect(state).toMatchObject({ reason: 'idle', agent: 'Codex', otherFlows: 1 });
+      expect(state.steps.join(' ')).toContain('`/hooks`');
+    } finally {
+      onDidDispose.mock.calls[0]?.[0]();
+      for (const subscription of context.subscriptions) subscription?.dispose();
+      rmSync(storage, { recursive: true, force: true });
     }
   });
 });

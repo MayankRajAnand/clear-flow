@@ -40,11 +40,20 @@ export function time(value: unknown): number | undefined {
   return Number.isSafeInteger(timestamp) && timestamp >= 0 && timestamp <= 8.64e15 ? timestamp : undefined;
 }
 
-/** Removes only the suffix that our Copilot prompt transformer appends. */
+/**
+ * Matches the editor context block an IDE extension prepends: a "# Context from my IDE setup:" header at the very
+ * start, then a "## My request for <product>:" heading, then the user's real request (captured).
+ * Anchored to the start and tolerant of product name, spacing and CRLF; anything that doesn't match is left untouched.
+ */
+const IDE_WRAPPER = /^# Context from my IDE setup:[\s\S]*?\n## My request for [^\n:]+:[ \t]*(?:\r?\n|$)([\s\S]*)$/;
+
+/** Removes the suffix our Copilot prompt transformer appends and the editor context an IDE extension prepends. */
 export function originalPrompt(prompt: string): string {
-  const clean = prompt.trim();
+  let clean = prompt.trim();
   const suffix = `\n\n${LINK_INSTRUCTION}`;
-  return clean.endsWith(suffix) ? clean.slice(0, -suffix.length).trimEnd() : clean;
+  if (clean.endsWith(suffix)) clean = clean.slice(0, -suffix.length).trimEnd();
+  const request = IDE_WRAPPER.exec(clean)?.[1]?.trim();
+  return request || clean;
 }
 
 /** Joins supported text blocks, ignoring metadata and rejecting tool-result prompts upstream. */

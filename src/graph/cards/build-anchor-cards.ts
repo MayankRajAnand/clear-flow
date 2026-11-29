@@ -22,9 +22,9 @@ function shortName(name: string) {
   return name.split(/::|\./).at(-1) ?? name;
 }
 
-/** Removes a trailing argument list so `render(options)` can match `render`. */
+/** Removes a trailing argument list or parenthetical line note so `render(options)` and `App.ts (line 15)` match cleanly. */
 function withoutArguments(label: string) {
-  return label.trim().replace(/\([^()]*\)$/, '');
+  return label.trim().replace(/\s*\([^()]*\)$/, '');
 }
 
 /** Recognizes filename labels such as `src/App.ts:15`, which are resolved by their target line. */
@@ -227,14 +227,21 @@ export function buildCardDraft(turn: TurnEntry, env: Env, intel?: Pick<CodeIntel
     }
     const owner = block.introColon ? introOwner : undefined;
     const sentences = masked.text.split(/(?<=[.!?])\s+(?=[A-Z\u0001\u0002*]|__)/);
-    return sentences.map((fragment, index) => {
-      const refs = refsIn(fragment, citations);
+    const tail = sentences.at(-1) ?? '';
+    // Codex often cites a whole paragraph in one trailing link-only sentence; give the prose to those cards instead.
+    const citedAtEnd = sentences.length > 1 && refsIn(tail, citations).length > 0
+      && tail.replace(LINK_TOKEN, '').replace(/[\s,.;:()&+/—–-]|\band\b/g, '') === ''
+      && sentences.slice(0, -1).every((sentence) => refsIn(sentence, citations).length === 0);
+    const parts = citedAtEnd
+      ? [{ fragment: sentences.slice(0, -1).join(' '), refs: refsIn(tail, citations) }]
+      : sentences.map((fragment) => ({ fragment, refs: refsIn(fragment, citations) }));
+    return parts.map(({ fragment, refs }, index) => {
       if (owner || refs.some((ref) => ref.node && ref.node.status !== 'unresolved')) {
         for (const { data } of refs) {
           if (data) data.promoted = true;
         }
       }
-      const code = index === sentences.length - 1 && block.code.length ? block.code : undefined;
+      const code = index === parts.length - 1 && block.code.length ? block.code : undefined;
       return { fragment, masked, citations, owner, block, refs, code };
     });
   }

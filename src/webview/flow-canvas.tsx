@@ -18,7 +18,7 @@ import { CARD_WIDTH, EDGE_LABEL_HEIGHT, layoutHorizontal, type Route } from '../
 import type { Bullet, FlowEdge, FlowModel, FlowNode, Inline, Loc } from '../graph/flow-types.ts';
 
 import { walkthroughViewport } from './walkthrough-viewport.ts';
-import type { ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from './messages.ts';
+import type { EmptyStateInfo, ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from './messages.ts';
 
 declare function acquireVsCodeApi(): { postMessage(msg: WebviewMessage): void };
 const vscode = acquireVsCodeApi();
@@ -908,11 +908,68 @@ function NoGraph({ notCode }: { notCode: FlowModel['notCode'] }) {
   );
 }
 
+/** Renders a setup step, showing `backticked` text as inline code. */
+function StepText({ text }: { text: string }) {
+  return <>{text.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</>;
+}
+
+const EMPTY_COPY: Record<Exclude<EmptyStateInfo['reason'], 'idle'>, { title: string; body: string; action?: { type: 'trustWorkspace' | 'setupHooks'; label: string } }> = {
+  untrusted: {
+    title: 'Trust This Workspace',
+    body: 'Clear Flow installs agent hooks and reads your code only in trusted workspaces.',
+    action: { type: 'trustWorkspace', label: 'Manage Workspace Trust' },
+  },
+  'no-repo': {
+    title: 'Open a Git Repository',
+    body: 'Clear Flow installs its agent hooks at the root of a Git repository. Open that folder with File → Open Folder.',
+  },
+  'hooks-off': {
+    title: 'Enable Clear Flow Hooks',
+    body: 'Clear Flow captures answers through local hooks for Copilot, Claude Code, and Codex. They stay out of git status.',
+    action: { type: 'setupHooks', label: 'Enable Agent Hooks' },
+  },
+};
+
+/** Explains why no diagram is open yet and what the user should do next. */
+function EmptyState({ info }: { info?: EmptyStateInfo }) {
+  const copy = info && info.reason !== 'idle' ? EMPTY_COPY[info.reason] : undefined;
+  const otherFlows = info?.otherFlows ?? 0;
+  return (
+    <div className="empty-state">
+      <div className="empty-card">
+        <h2>{copy?.title ?? (info?.agent ? `No ${info.agent} Flows Yet` : 'Ready to Visualize Code Flow')}</h2>
+        <p>{copy?.body ?? `Ask ${info?.agent ?? 'GitHub Copilot, Claude Code, or Codex'} a question about your code.`}</p>
+        {!copy && Boolean(info?.steps.length) && (
+          <ol className="empty-steps">
+            {info!.steps.map((step) => <li key={step}><StepText text={step} /></li>)}
+          </ol>
+        )}
+        {!copy && <p className="empty-sub">While the agent answers you’ll see progress here, then the diagram as soon as it is built.</p>}
+        {(copy?.action || otherFlows > 0) && (
+          <div className="empty-actions">
+            {copy?.action && (
+              <button type="button" className="empty-btn primary" onClick={() => vscode.postMessage({ type: copy.action!.type })}>
+                {copy.action.label}
+              </button>
+            )}
+            {otherFlows > 0 && (
+              <button type="button" className="empty-btn" onClick={() => vscode.postMessage({ type: 'selectTurn' })}>
+                Browse Captured Flows ({otherFlows})
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Top-level webview app: syncs with the extension host, computes walkthrough steps/chapters, and renders header, canvas, and footer. */
 function App() {
   const [current, setCurrent] = useState<Extract<HostMessage, { type: 'model' }>>();
   const { model, activeFile, isPreview } = current ?? {};
   const [loading, setLoading] = useState<LoadingStatus>({ active: false, step: 0, totalSteps: 4, title: '', detail: '' });
+  const [empty, setEmpty] = useState<EmptyStateInfo>();
   const [menu, setMenu] = useState<MenuState>();
   // Keep the selected card across verified model updates, even if its step number changes.
   const [selection, setSelection] = useState<{ file?: string; nodeId: string }>();
@@ -1063,6 +1120,7 @@ function App() {
   useEffect(() => {
     const onMessage = ({ data }: MessageEvent<HostMessage>) => {
       if (data?.type === 'loading') setLoading(data.status);
+      if (data?.type === 'empty') setEmpty(data.state);
       if (data?.type === 'model') {
         setCurrent(data);
         setSelection((step) => step && !data.isPreview && step.file === data.activeFile
@@ -1097,15 +1155,7 @@ function App() {
   }
 
   if (!model) {
-    return (
-      <div className="empty-state">
-        <div className="empty-card">
-          <h2>Ready to Visualize Code Flow</h2>
-          <p>Ask GitHub Copilot, Claude Code, or Codex a question about your code.</p>
-          <p className="empty-sub">As soon as the flow graph is built, you’ll get a one-click notification to open it right here.</p>
-        </div>
-      </div>
-    );
+    return <EmptyState info={empty} />;
   }
 
   const gapCount = model.edges.filter((e) => e.kind === 'gap').length;

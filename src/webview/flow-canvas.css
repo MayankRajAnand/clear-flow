@@ -185,6 +185,19 @@ footer { border-top: 1px solid var(--line); }
 .empty-card h2, .loader-title { margin: 0 0 8px; font-size: 15.5px; font-weight: 600; color: var(--fg); }
 .empty-card p, .loader-detail { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
 .empty-sub { font-size: 12px; opacity: 0.85; }
+.empty-steps { margin: 4px 0 12px; padding-left: 20px; text-align: left; color: var(--fg); font-size: 12.5px; line-height: 1.55; }
+.empty-steps li + li { margin-top: 4px; }
+.empty-steps code { padding: 1px 4px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); font-size: 11.5px; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.empty-btn {
+  padding: 6px 14px; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+}
+.empty-btn:hover { border-color: var(--link); color: var(--link); }
+.empty-btn.primary {
+  background: var(--vscode-button-background, var(--link)); color: var(--vscode-button-foreground, #fff); border-color: transparent;
+}
+.empty-btn.primary:hover { background: var(--vscode-button-hoverBackground, var(--link)); color: var(--vscode-button-foreground, #fff); }
 .loader-question {
   margin: 10px 0 14px; padding: 7px 10px; border-radius: 6px; font-size: 12px; font-style: italic;
   background: var(--bg); color: var(--muted); border: 1px solid var(--line);

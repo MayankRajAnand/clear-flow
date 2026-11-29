@@ -263,9 +263,10 @@ export function parseCitation(target: string, cwd: string): { loc: Loc; hasLine:
   if (!Number.isSafeInteger(line) || line < 1) return undefined;
 
   path = path.replace(/\\/g, '/');
-  const isFileUrl = /^file:\/\//i.test(path);
-  if (isFileUrl) {
-    path = path.slice(7).replace(/^localhost(?=\/)/i, '');
+  const fileScheme = path.match(/^(?:file:\/\/|(?:vscode|vscode-insiders|cursor):\/\/file(?=\/))/i);
+  const isFileUrl = fileScheme !== null;
+  if (fileScheme) {
+    path = path.slice(fileScheme[0].length).replace(/^localhost(?=\/)/i, '');
   } else if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) {
     return undefined;
   }

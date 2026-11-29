@@ -200,6 +200,21 @@ export async function installRepoHooks(options: HookSetup & { trusted: boolean }
 
 const ALL_PROVIDERS: readonly AgentProvider[] = ['copilot', 'claude', 'codex'];
 
+/** Whether any Clear Flow hook entry is still present, so a refresh never re-adds hooks the user or an uninstall removed. */
+export function hasManagedHooks(repoRoot: string): boolean {
+  return ALL_PROVIDERS.some((provider) => {
+    try {
+      const path = repoConfigPath(realpathSync(repoRoot), CONFIG_PATHS[provider]);
+      const previous = readFile(path);
+      if (!previous) return false;
+      const config = configObject(JSON.parse(previous.content.replace(/^\uFEFF/, '')), path);
+      return !isDeepStrictEqual(removeHookConfig(provider, config), config);
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Removes empty parent directories created for hook configs without touching non-empty user directories. */
 function pruneEmptyParents(filePath: string, stopAt: string): void {
   let current = dirname(filePath);

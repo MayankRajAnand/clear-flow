@@ -157,4 +157,18 @@ describe('buildCards', () => {
     ]);
     expect(model.notCode.map(({ label }) => label)).toEqual(['README']);
   });
+
+  it('attaches multi-sentence prose to trailing Codex-style file citations and resolves vscode://file links', () => {
+    const model = build([
+      '1. **View readiness.** HomeView combines content state and notifies the host once ready. [App.ts (line 15)](vscode://file/work/src/App.ts:15), [App.ts (line 34)](/work/src/App.ts#L34).',
+    ].join('\n'));
+    expect(model.nodes.map(({ title, loc }) => [title, loc.line])).toEqual([
+      ['App.render', 10],
+      ['Other.render', 30],
+    ]);
+    expect(model.nodes[0].bullets[0]).toMatchObject({
+      site: { label: 'line 15 · App.ts (line 15)', loc: { path: codePath, line: 15 } },
+    });
+    expect(model.nodes[0].bullets[0].text.map((t) => t.text).join('')).toContain('HomeView combines content state');
+  });
 });

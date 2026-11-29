@@ -16,6 +16,15 @@ export interface LoadingStatus {
   question?: string;
 }
 
+/** Why the Clear Flow window has no diagram yet, what the user should do next, and how many other flows exist. */
+export interface EmptyStateInfo {
+  reason: 'untrusted' | 'no-repo' | 'hooks-off' | 'idle';
+  agent?: string;
+  /** Next steps; inline code is written in backticks. */
+  steps: string[];
+  otherFlows: number;
+}
+
 /** Target item the user right-clicked or selected for a 1-hop "Explain with AI" prompt. */
 export type ExplainTarget =
   | { kind: 'node'; node: FlowNode; selectedText?: string }
@@ -27,6 +36,9 @@ export type WebviewMessage =
   | { type: 'ready' }
   | { type: 'open'; loc: Loc }
   | { type: 'waitLatest' }
+  | { type: 'setupHooks' }
+  | { type: 'selectTurn' }
+  | { type: 'trustWorkspace' }
   | {
       type: 'copy';
       kind: 'ref' | 'path' | 'card' | 'edge' | 'mermaid';
@@ -41,4 +53,5 @@ export type WebviewMessage =
 /** Messages pushed from the VS Code extension host down to the React Flow webview. */
 export type HostMessage =
   | { type: 'model'; model: FlowModel; activeFile?: string; isPreview?: boolean }
-  | { type: 'loading'; status: LoadingStatus };
+  | { type: 'loading'; status: LoadingStatus }
+  | { type: 'empty'; state: EmptyStateInfo };

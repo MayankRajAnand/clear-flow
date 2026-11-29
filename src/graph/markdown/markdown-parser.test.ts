@@ -115,6 +115,8 @@ describe('parseTarget', () => {
     ['file:///C:/work/a.ts:9', 'C:/work/a.ts', 9],
     ['file:///c%3A/work/my%20file.ts#L10', 'C:/work/my file.ts', 10],
     ['file://localhost/c%3a/work/a.ts:9', 'C:/work/a.ts', 9],
+    ['vscode://file/work/src/a.ts:15', '/work/src/a.ts', 15],
+    ['vscode-insiders://file/c:/work/a.ts:3', 'C:/work/a.ts', 3],
     ['file://server/share/src/../a.ts#L1', '//server/share/a.ts', 1],
     [String.raw`C:\work\a.ts:7`, 'C:/work/a.ts', 7],
     [String.raw`c:\work\a.ts:7`, 'C:/work/a.ts', 7],

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installRepoHooks, isHookInstalled, resolveGitDir, type HookSetup } from './workspace-setup.ts';
+import { hasManagedHooks, installRepoHooks, isHookInstalled, removeRepoHooks, resolveGitDir, type HookSetup } from './workspace-setup.ts';
 
 const COPILOT = '.github/hooks/clear-flow.json';
 const CLAUDE = '.claude/settings.local.json';
@@ -76,6 +76,16 @@ describe('local agent hook installation', () => {
     expect(Object.keys(config(COPILOT).hooks)).toEqual(['userPromptSubmitted', 'userPromptTransformed', 'agentStop']);
     expect(Object.keys(config(CLAUDE).hooks)).toEqual(['UserPromptSubmit', 'Stop']);
     expect(Object.keys(config(CODEX).hooks)).toEqual(['UserPromptSubmit', 'Stop']);
+  });
+
+  it('reports managed hooks only while Clear Flow entries remain, ignoring user hooks', async () => {
+    fixture(CODEX, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'user-hook' }] }] } });
+    expect(hasManagedHooks(setup.repoRoot)).toBe(false);
+    await installRepoHooks(setup);
+    expect(hasManagedHooks(setup.repoRoot)).toBe(true);
+    await removeRepoHooks({ repoRoot: setup.repoRoot });
+    expect(hasManagedHooks(setup.repoRoot)).toBe(false);
+    expect(config(CODEX).hooks.Stop[0].hooks[0].command).toBe('user-hook');
   });
 
   it('preserves user hooks and settings during install and refresh', async () => {
