@@ -136,6 +136,7 @@ import {
   gatherCodeIntel,
   isInside,
   listTurnLogs,
+  pickDefaultLog,
   readActivePendingPrompt,
   readCachedModel,
   resolveRepoOf,
@@ -786,5 +787,37 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
     expect(formatTabTitle('Q1: How does applet initialization work in detail?')).toBe('Graph: How does applet initializati…');
     expect(formatTurnStamp('/logs/0001764393600000-abcdef.json', { provider: 'claude', timestamp: 1764393600000 }))
       .toMatch(/^Claude Code · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  });
+
+  it('isolates completed logs and pending prompts per provider while keeping common lookup global', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cf-provider-'));
+    const pendingDir = join(dir, '.pending');
+    mkdirSync(pendingDir, { recursive: true });
+    try {
+      const copilotLog = join(dir, '0001764393600001-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json');
+      const codexLog = join(dir, '0001764393600002-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json');
+      writeFileSync(copilotLog, JSON.stringify({ prompt: 'Copilot Q', answer: 'A', provider: 'copilot' }));
+      writeFileSync(codexLog, JSON.stringify({ prompt: 'Codex Q', answer: 'B', provider: 'codex' }));
+
+      const ctx = { extensionMode: vscode.ExtensionMode.Production, extensionPath: dir } as unknown as vscode.ExtensionContext;
+      expect(pickDefaultLog(ctx, dir)).toBe(codexLog);
+      expect(pickDefaultLog(ctx, dir, 'copilot')).toBe(copilotLog);
+      expect(pickDefaultLog(ctx, dir, 'codex')).toBe(codexLog);
+      expect(pickDefaultLog(ctx, dir, 'claude')).toBeUndefined();
+
+      const now = 1_764_393_600_000;
+      const pendingFile = join(
+        pendingDir,
+        '0001764393600000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json',
+      );
+      writeFileSync(pendingFile, JSON.stringify({ prompt: 'In progress in Copilot', timestamp: now - 1000, provider: 'copilot' }));
+
+      expect(readActivePendingPrompt(pendingDir, now)).toBe('In progress in Copilot');
+      expect(readActivePendingPrompt(pendingDir, now, 'copilot')).toBe('In progress in Copilot');
+      expect(readActivePendingPrompt(pendingDir, now, 'claude')).toBeUndefined();
+      expect(readActivePendingPrompt(pendingDir, now, 'codex')).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

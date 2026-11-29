@@ -101,15 +101,61 @@ export function activate(ctx: vscode.ExtensionContext) {
   statusBarItem.command = 'clearFlow.openFlow';
   statusBarItem.show();
 
+  const openTurnPicker = async (placeHolder: string) => {
+    const summaries = readTurnSummaries(ctx, logsDir);
+    if (!summaries.length) {
+      const action = await vscode.window.showInformationMessage(
+        'Clear Flow: No captured AI answers yet. Ask Copilot, Claude Code, or Codex a code question, or check hook setup.',
+        'Setup Hooks',
+      );
+      if (action === 'Setup Hooks') {
+        await ensureWorkspaceHooks(ctx, logsDir, true);
+      }
+      return;
+    }
+    const openFiles = new Set([...panels.values()].map((t) => t.activeLogFile));
+    const picked = await vscode.window.showQuickPick(
+      summaries.map((s) => ({
+        label: s.question.slice(0, 90) || basename(s.file),
+        description: s.label,
+        detail: openFiles.has(s.file) ? 'Open in tab' : undefined,
+        file: s.file,
+      })),
+      { placeHolder },
+    );
+    if (picked) {
+      const { tabKey } = resolveSessionGroup(picked.file);
+      await render(picked.file, tabKey, cacheDir, ctx);
+    }
+  };
+
+  const openProviderFlow = async (provider: AgentProvider) => {
+    const pendingQuestion = readActivePendingPrompt(pendingDir, Date.now(), provider);
+    if (pendingQuestion !== undefined) {
+      setLoading({
+        active: true,
+        step: 1,
+        totalSteps: 4,
+        title: `Waiting for ${PROVIDER_LABELS[provider]} to finish answering…`,
+        detail: 'Clear Flow will verify symbols and build the flow diagram as soon as the response completes.',
+        question: pendingQuestion,
+      });
+      show('pending', ctx);
+      postLoading();
+      return;
+    }
+    const target = pickDefaultLog(ctx, logsDir, provider);
+    if (target && existsSync(target)) {
+      const { tabKey } = resolveSessionGroup(target);
+      await render(target, tabKey, cacheDir, ctx);
+      return;
+    }
+    await openTurnPicker(`No captured ${PROVIDER_LABELS[provider]} flows yet — select a flow from another agent`);
+  };
+
   ctx.subscriptions.push(
     statusBarItem,
     vscode.commands.registerCommand('clearFlow.openFlow', async () => {
-      if (loadingStatus.active && loadingStatus.step === 1) {
-        // An AI agent is currently writing its answer; show the live loader and auto-open when done.
-        show('pending', ctx);
-        postLoading();
-        return;
-      }
       const target = pickDefaultLog(ctx, logsDir) ?? getActiveTab()?.activeLogFile;
       if (target && existsSync(target)) {
         const { tabKey } = resolveSessionGroup(target);
@@ -120,33 +166,12 @@ export function activate(ctx: vscode.ExtensionContext) {
         await ensureWorkspaceHooks(ctx, logsDir, false);
       }
     }),
-    vscode.commands.registerCommand('clearFlow.selectTurn', async () => {
-      const summaries = readTurnSummaries(ctx, logsDir);
-      if (!summaries.length) {
-        const action = await vscode.window.showInformationMessage(
-          'Clear Flow: No captured AI answers yet. Ask Copilot, Claude Code, or Codex a code question, or check hook setup.',
-          'Setup Hooks',
-        );
-        if (action === 'Setup Hooks') {
-          await ensureWorkspaceHooks(ctx, logsDir, true);
-        }
-        return;
-      }
-      const openFiles = new Set([...panels.values()].map((t) => t.activeLogFile));
-      const picked = await vscode.window.showQuickPick(
-        summaries.map((s) => ({
-          label: s.question.slice(0, 90) || basename(s.file),
-          description: s.label,
-          detail: openFiles.has(s.file) ? 'Open in tab' : undefined,
-          file: s.file,
-        })),
-        { placeHolder: 'Select a captured code flow to open in a tab' },
-      );
-      if (picked) {
-        const { tabKey } = resolveSessionGroup(picked.file);
-        await render(picked.file, tabKey, cacheDir, ctx);
-      }
-    }),
+    vscode.commands.registerCommand('clearFlow.openCopilotFlow', () => openProviderFlow('copilot')),
+    vscode.commands.registerCommand('clearFlow.openClaudeFlow', () => openProviderFlow('claude')),
+    vscode.commands.registerCommand('clearFlow.openCodexFlow', () => openProviderFlow('codex')),
+    vscode.commands.registerCommand('clearFlow.selectTurn', () =>
+      openTurnPicker('Select a captured code flow to open in a tab'),
+    ),
     vscode.commands.registerCommand('clearFlow.setupHooks', async () => {
       await ensureWorkspaceHooks(ctx, logsDir, true);
     }),
@@ -325,16 +350,25 @@ export function countCitedCodeFiles(turn: TurnEntry, roots: readonly string[]): 
   return files.size;
 }
 
-/** Reads the newest active pending prompt ticket if it was submitted within `PENDING_TTL_MS`. */
-export function readActivePendingPrompt(pendingDir: string, now = Date.now()): string | undefined {
+/** Reads the newest active pending prompt ticket if it was submitted within `PENDING_TTL_MS`, optionally filtered by provider. */
+export function readActivePendingPrompt(
+  pendingDir: string,
+  now = Date.now(),
+  provider?: AgentProvider,
+): string | undefined {
   if (!existsSync(pendingDir)) return undefined;
   try {
     const files = readdirSync(pendingDir)
       .filter((f) => PENDING_FILE.test(f))
       .sort();
     for (let i = files.length - 1; i >= 0; i--) {
-      const raw = JSON.parse(readFileSync(join(pendingDir, files[i]), 'utf8')) as { prompt?: unknown; timestamp?: unknown };
+      const raw = JSON.parse(readFileSync(join(pendingDir, files[i]), 'utf8')) as {
+        prompt?: unknown;
+        timestamp?: unknown;
+        provider?: unknown;
+      };
       if (typeof raw.timestamp === 'number' && now - raw.timestamp > PENDING_TTL_MS) continue;
+      if (provider && raw.provider !== provider) continue;
       if (typeof raw.prompt === 'string') return cleanQuestion(originalPrompt(raw.prompt));
     }
     return undefined;
@@ -509,13 +543,29 @@ export function writeCachedModel(file: string, cacheDir: string, model: FlowMode
   }
 }
 
-/** Picks the newest turn log from workspace storage (or extension `logs/` during development). */
-function pickDefaultLog(ctx: vscode.ExtensionContext, logsDir: string): string | undefined {
-  const workspaceLogs = listTurnLogs(logsDir);
-  if (workspaceLogs.length > 0) return workspaceLogs[0];
+/** Picks the newest completed turn log from workspace storage (optionally filtered by AI provider). */
+export function pickDefaultLog(
+  ctx: vscode.ExtensionContext,
+  logsDir: string,
+  provider?: AgentProvider,
+): string | undefined {
+  const match = (files: string[]) => {
+    if (!provider) return files[0];
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<TurnLog>;
+        if (parsed.provider === provider) return file;
+      } catch {
+        // Ignore unreadable log files while scanning for a provider match.
+      }
+    }
+    return undefined;
+  };
+  const workspaceHit = match(listTurnLogs(logsDir));
+  if (workspaceHit) return workspaceHit;
   if (ctx.extensionMode === vscode.ExtensionMode.Development) {
-    const devLogs = listTurnLogs(join(ctx.extensionPath, 'logs'));
-    if (devLogs.length > 0) return devLogs[0];
+    const devHit = match(listTurnLogs(join(ctx.extensionPath, 'logs')));
+    if (devHit) return devHit;
   }
   return undefined;
 }

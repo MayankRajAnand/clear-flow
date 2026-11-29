@@ -80,6 +80,24 @@
         "icon": "$(type-hierarchy-sub)"
       },
       {
+        "command": "clearFlow.openCopilotFlow",
+        "title": "Visualize Copilot Code Flow",
+        "category": "Clear Flow",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "clearFlow.openClaudeFlow",
+        "title": "Visualize Claude Code Flow",
+        "category": "Clear Flow",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "clearFlow.openCodexFlow",
+        "title": "Visualize Codex Code Flow",
+        "category": "Clear Flow",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
         "command": "clearFlow.selectTurn",
         "title": "Select Captured Flow...",
         "category": "Clear Flow"
@@ -91,10 +109,34 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "clearFlow.openCopilotFlow",
+          "when": "false"
+        },
+        {
+          "command": "clearFlow.openClaudeFlow",
+          "when": "false"
+        },
+        {
+          "command": "clearFlow.openCodexFlow",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
-          "command": "clearFlow.openFlow",
-          "when": "view =~ /^workbench\\.panel\\.chat/ || view == claudeVSCodeSidebar || view == claudeVSCodeSidebarSecondary || view == chatgpt.sidebarView || view == chatgpt.sidebarSecondaryView",
+          "command": "clearFlow.openCopilotFlow",
+          "when": "view =~ /^workbench\\.panel\\.chat/",
+          "group": "navigation"
+        },
+        {
+          "command": "clearFlow.openClaudeFlow",
+          "when": "view == claudeVSCodeSidebar || view == claudeVSCodeSidebarSecondary",
+          "group": "navigation"
+        },
+        {
+          "command": "clearFlow.openCodexFlow",
+          "when": "view == chatgpt.sidebarView || view == chatgpt.sidebarSecondaryView",
           "group": "navigation"
         }
       ]

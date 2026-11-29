@@ -18,6 +18,7 @@ export interface PendingTurn {
   cwd: string;
   timestamp: number;
   turnId?: string;
+  provider?: AgentProvider;
 }
 
 /** Hashes provider data to 128 bits before using it in any file name (stays under Windows MAX_PATH). */

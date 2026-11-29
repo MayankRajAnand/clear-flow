@@ -83,7 +83,7 @@ async function handleHook(
     const cwd = text(payload.cwd) ?? process.cwd();
     if (directory && sessionId && prompt) {
       try {
-        savePrompt(directory, sessionKey(provider, sessionId), { prompt, cwd, timestamp, turnId });
+        savePrompt(directory, sessionKey(provider, sessionId), { prompt, cwd, timestamp, turnId, provider });
       } catch {
         // A storage failure should still let the provider receive its link instruction.
       }
