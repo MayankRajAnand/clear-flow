@@ -19,6 +19,10 @@
 
 html, body, #root { height: 100%; margin: 0; }
 body { overflow-wrap: anywhere; background: var(--bg); color: var(--fg); font: 13px/1.48 var(--vscode-font-family); }
+::selection {
+  background: var(--vscode-editor-selectionBackground, var(--vscode-selection-background, rgba(56, 139, 253, 0.32)));
+  color: var(--vscode-editor-selectionForeground, var(--fg));
+}
 .app { display: flex; flex-direction: column; height: 100%; }
 header, footer { padding: 10px 16px; flex: none; background: var(--bg); z-index: 5; }
 header { border-bottom: 1px solid var(--line); }
@@ -396,16 +400,16 @@ a:hover, a:focus-visible { text-decoration: underline; }
 .edge-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .edge-label > :not(.edge-label-text) { flex-shrink: 0; }
 .edge-step-num {
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 700;
-  background: color-mix(in srgb, var(--link) 16%, var(--bg));
-  color: var(--fg);
-  border: 1px solid color-mix(in srgb, var(--link) 40%, transparent);
+  display: inline-flex; align-items: center;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.01em;
+  color: var(--link);
+}
+.edge-step-num + .edge-label-text {
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--line) 85%, var(--fg) 15%);
 }
 .edge-label.edge-active .edge-step-num {
-  background: color-mix(in srgb, var(--link) 24%, var(--bg));
   color: var(--fg);
-  border-color: color-mix(in srgb, var(--link) 65%, transparent);
 }
 .edge-label.pill-bridge {
   border-color: color-mix(in srgb, #1d9e75 55%, var(--line));

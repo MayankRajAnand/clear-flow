@@ -13,6 +13,7 @@ coverage/**
 **/*.test.ts
 **/*.map
 *.vsix
+*.log
 tsconfig.json
 vitest.config.mts
 .gitignore

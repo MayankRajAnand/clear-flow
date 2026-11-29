@@ -134,3 +134,33 @@ export function mergeHookConfig(provider: AgentProvider, config: JsonObject, pat
   }
   return { ...config, hooks };
 }
+
+/** Strips only Clear Flow's managed hook entries, returning `undefined` when no user config remains. */
+export function removeHookConfig(provider: AgentProvider, config: JsonObject): JsonObject | undefined {
+  if (config.hooks === undefined) return config;
+  const hooks = { ...configObject(config.hooks, 'hooks') };
+  const events = provider === 'copilot' ? COPILOT_EVENTS : CLAUDE_CODEX_EVENTS;
+  for (const event of events) {
+    if (hooks[event] === undefined) continue;
+    const entries = eventList(hooks[event], event);
+    const remaining = provider === 'copilot'
+      ? entries.filter((entry) => !isManaged(entry, provider))
+      : entries.flatMap((group) => {
+          if (group.hooks === undefined) return [group];
+          const existing = eventList(group.hooks, event);
+          const kept = existing.filter((entry) => !isManaged(entry, provider));
+          return kept.length ? [{ ...group, hooks: kept }] : [];
+        });
+    if (remaining.length) hooks[event] = remaining;
+    else delete hooks[event];
+  }
+
+  const next: JsonObject = { ...config };
+  if (Object.keys(hooks).length) next.hooks = hooks;
+  else delete next.hooks;
+
+  const remainingKeys = Object.keys(next);
+  if (remainingKeys.length === 0) return undefined;
+  if (provider === 'copilot' && remainingKeys.length === 1 && remainingKeys[0] === 'version') return undefined;
+  return next;
+}

@@ -113,9 +113,11 @@ function cleanCardTitle(raw: string): string {
   return raw;
 }
 
-/** Removes leading step or numbering prefixes (e.g. `1.` or `Step 2:`) from stage titles. */
+/** Removes leading step, question, or numbering prefixes (e.g. `1.`, `Step 2:`, `Q1:`) from stage titles. */
 function cleanChapterTitle(raw: string, fallbackIndex: number): string {
-  const stripped = raw.replace(/^(?:step\s+\d+\s*[:.—–-]?\s*|\d+[.)]\s*)/i, '').trim();
+  const stripped = raw
+    .replace(/^(?:(?:step|part|q|ans(?:wer)?)\s*\d+\s*[:.—–-]?\s*|\d+[.)]\s*)/i, '')
+    .trim();
   return stripped || `Part ${fallbackIndex + 1}`;
 }
 
@@ -408,6 +410,7 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
   const styleClass = edge.kind === 'gap' ? 'edge-gap' : 'edge-verified';
 
   const edgeStepNum = ctx.edgeStepMap.get(id);
+  const displayText = edge.label ?? (edgeStepNum !== undefined ? '' : text);
   const bridgeMeta = ctx.bridgeEdgeMap.get(id);
   const isPrimarySpine = edgeStepNum !== undefined;
   const isLongJump = route.columnSpan > 1;
@@ -442,9 +445,9 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
               Step {edgeStepNum}
             </span>
           )}
-          {edge.site
-            ? <SourceLink loc={edge.site} className="edge-label-text">{text}</SourceLink>
-            : <span className="edge-label-text">{text}</span>}
+          {displayText && (edge.site
+            ? <SourceLink loc={edge.site} className="edge-label-text">{displayText}</SourceLink>
+            : <span className="edge-label-text">{displayText}</span>)}
           {fromNode && toNode && (
             <button
               type="button"
@@ -1169,12 +1172,9 @@ function App() {
                 </span>
                 <strong>{cleanCardTitle(currentStep.node.title)}</strong>
                 <SourceLink loc={currentStep.node.loc} className="wt-node-file">{fileSubtitle(currentStep.node)}</SourceLink>
-                {currentStep.chapterTitle && (
+                {chapters.length > 1 && currentStep.chapterTitle && (
                   <span className="wt-chapter-badge">
-                    {chapters.length > 1 && currentStep.chapterNum
-                      ? `Answering Q${currentStep.chapterNum}: `
-                      : 'Answering: '}
-                    {currentStep.chapterTitle}
+                    Answering: {currentStep.chapterTitle}
                   </span>
                 )}
                 {currentStep.fromChapterNum && currentStep.chapterNum && (

@@ -3,11 +3,11 @@
 // and atomically writes merged configs from agent-hook-config.ts (plus run-hook.cmd on Windows).
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import type { AgentProvider } from '../graph/flow-types.ts';
-import { configObject, mergeHookConfig, WINDOWS_WRAPPER } from './agent-hook-config.ts';
+import { configObject, mergeHookConfig, removeHookConfig, WINDOWS_WRAPPER } from './agent-hook-config.ts';
 
 const run = promisify(execFile);
 const CONFIG_PATHS: Record<AgentProvider, string> = {
@@ -195,5 +195,107 @@ export async function installRepoHooks(options: HookSetup & { trusted: boolean }
   if (wrapper) writeIfChanged(wrapper, previousWrapper, WINDOWS_WRAPPER);
   for (const { entry, previous, content } of configs) {
     writeIfChanged(repoConfigPath(root, entry), previous, content);
+  }
+}
+
+const ALL_PROVIDERS: readonly AgentProvider[] = ['copilot', 'claude', 'codex'];
+
+/** Removes empty parent directories created for hook configs without touching non-empty user directories. */
+function pruneEmptyParents(filePath: string, stopAt: string): void {
+  let current = dirname(filePath);
+  while (true) {
+    const rel = relative(stopAt, current);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) break;
+    try {
+      rmdirSync(current);
+      const next = dirname(current);
+      if (next === current) break;
+      current = next;
+    } catch {
+      break;
+    }
+  }
+}
+
+/** Removes Clear Flow's exclusion entries (and header if empty) from `.git/info/exclude`. */
+export async function removeGitExclude(repoRoot: string, providers: readonly AgentProvider[] = ALL_PROVIDERS): Promise<void> {
+  const targets = new Set(providers.map((provider) => `/${CONFIG_PATHS[provider]}`));
+  const allManaged = new Set(ALL_PROVIDERS.map((provider) => `/${CONFIG_PATHS[provider]}`));
+  if (!targets.size) return;
+  let exclude: string;
+  try {
+    ({ exclude } = await gitPaths(repoRoot));
+  } catch {
+    return;
+  }
+  const excludePath = repoConfigPath(dirname(dirname(exclude)), 'info/exclude');
+  const previous = readFile(excludePath);
+  if (!previous) return;
+
+  const newline = previous.content.includes('\r\n') ? '\r\n' : '\n';
+  const lines = previous.content.split(/\r?\n/);
+  const filtered: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (targets.has(line)) continue;
+    // Drop the Clear Flow comment header only when no remaining managed entries follow it in this block.
+    if (line === '# Clear Flow local hooks') {
+      let hasRemainingManaged = false;
+      for (let j = i + 1; j < lines.length; j++) {
+        const next = lines[j].trim();
+        if (!next || next.startsWith('#')) break;
+        if (allManaged.has(next) && !targets.has(next)) {
+          hasRemainingManaged = true;
+          break;
+        }
+      }
+      if (!hasRemainingManaged) continue;
+    }
+    filtered.push(line);
+  }
+  const updated = filtered.join(newline).replace(/(?:\r?\n){3,}/g, `${newline}${newline}`);
+  if (updated !== previous.content) {
+    writeIfChanged(excludePath, previous, updated);
+  }
+}
+
+/**
+ * Cleanly removes Clear Flow's managed hooks from a repository (deleting config files that only
+ * belonged to Clear Flow while preserving user-defined hooks/settings) and cleans `.git/info/exclude`.
+ */
+export async function removeRepoHooks(options: {
+  repoRoot: string;
+  providers?: readonly AgentProvider[];
+}): Promise<void> {
+  const providers = [...new Set(options.providers ?? ALL_PROVIDERS)];
+  let root: string | undefined;
+  try {
+    root = realpathSync(options.repoRoot);
+  } catch {
+    return;
+  }
+
+  for (const provider of providers) {
+    try {
+      const filePath = repoConfigPath(root, CONFIG_PATHS[provider]);
+      const previous = readFile(filePath);
+      if (!previous) continue;
+      const parsed = configObject(JSON.parse(previous.content.replace(/^\uFEFF/, '')), filePath);
+      const remaining = removeHookConfig(provider, parsed);
+      if (remaining === undefined) {
+        rmSync(filePath, { force: true, maxRetries: 3, retryDelay: 100 });
+        pruneEmptyParents(filePath, root);
+      } else {
+        const nextContent = JSON.stringify(remaining, null, 2) + '\n';
+        if (nextContent !== previous.content) writeIfChanged(filePath, previous, nextContent);
+      }
+    } catch {
+      // Keep cleanup resilient if a single config file is unreadable or already removed.
+    }
+  }
+  try {
+    await removeGitExclude(root, providers);
+  } catch {
+    // Non-fatal if the repository's Git metadata is no longer accessible.
   }
 }

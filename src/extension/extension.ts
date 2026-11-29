@@ -26,7 +26,8 @@ import { mask, normalizeFsPath, parseTarget, segment } from '../graph/markdown/m
 import type { ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from '../webview/messages.ts';
 import { originalPrompt } from '../hooks/read-transcript-turns.ts';
 import { combineSessionTurns, groupSessionTurns } from './group-session-turns.ts';
-import { ensureGitExclude, installRepoHooks, isHookInstalled, resolveGitDir, type HookSetup } from './workspace-setup.ts';
+import { clearFlowStorageRoot, forgetRepo, recordInstallation } from './install-registry.ts';
+import { ensureGitExclude, installRepoHooks, isHookInstalled, removeRepoHooks, resolveGitDir, type HookSetup } from './workspace-setup.ts';
 
 const ACTION_LABEL = 'Visualize Code Flow';
 const APPROVED_KEY = 'clearFlow.hooksApproved:';
@@ -94,6 +95,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   const cacheDir = join(logsDir, '.cache');
   mkdirSync(pendingDir, { recursive: true, mode: 0o700 });
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  recordInstallation(undefined, clearFlowStorageRoot(logsDir));
 
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBarItem.text = '$(type-hierarchy-sub) Clear Flow';
@@ -174,6 +176,35 @@ export function activate(ctx: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand('clearFlow.setupHooks', async () => {
       await ensureWorkspaceHooks(ctx, logsDir, true);
+    }),
+    vscode.commands.registerCommand('clearFlow.cleanupHooks', async () => {
+      const folders = vscode.workspace.workspaceFolders ?? [];
+      for (const folder of folders) {
+        const root = folder.uri.fsPath;
+        await removeRepoHooks({ repoRoot: root });
+        forgetRepo(root);
+        await ctx.workspaceState.update(APPROVED_KEY + root, undefined);
+        await ctx.workspaceState.update(DECLINED_KEY + root, undefined);
+      }
+      // Clear captured files in place so active fs.watch handles stay valid on Windows.
+      for (const dir of [logsDir, pendingDir, cacheDir]) {
+        try {
+          for (const entry of readdirSync(dir)) {
+            if (entry === '.pending' || entry === '.cache') continue;
+            rmSync(join(dir, entry), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          }
+        } catch {
+          // Ignore missing or busy directories.
+        }
+      }
+      try {
+        rmSync(join(clearFlowStorageRoot(logsDir), 'run-hook.cmd'), { force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // Ignore if not present.
+      }
+      for (const tab of [...panels.values()]) tab.panel.dispose();
+      modelCache.clear();
+      void vscode.window.showInformationMessage('Clear Flow: Removed local AI agent hooks and captured flow data for this workspace.');
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void ensureWorkspaceHooks(ctx, logsDir, false);
@@ -258,6 +289,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
     if (isHookInstalled(setup)) {
       try {
         await ensureGitExclude(root, providers);
+        recordInstallation(root, clearFlowStorageRoot(logsDir));
         if (providers.includes('copilot')) await enableChatHooksSetting(folder.uri);
         if (explicit) void vscode.window.showInformationMessage(`Clear Flow hooks are active in "${folder.name}".`);
       } catch (err) {
@@ -272,6 +304,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
     if (approved && !explicit) {
       try {
         await installRepoHooks({ ...setup, trusted: vscode.workspace.isTrusted });
+        recordInstallation(root, clearFlowStorageRoot(logsDir));
         if (providers.includes('copilot')) await enableChatHooksSetting(folder.uri);
       } catch (err) {
         void vscode.window.showErrorMessage(`Clear Flow: Could not refresh hooks in "${folder.name}": ${(err as Error).message}`);
@@ -291,6 +324,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
     if (choice === 'Enable') {
       try {
         await installRepoHooks({ ...setup, trusted: vscode.workspace.isTrusted });
+        recordInstallation(root, clearFlowStorageRoot(logsDir));
         if (providers.includes('copilot')) await enableChatHooksSetting(folder.uri);
         await ctx.workspaceState.update(APPROVED_KEY + root, true);
         await ctx.workspaceState.update(DECLINED_KEY + root, false);

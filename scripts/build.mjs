@@ -48,8 +48,21 @@ const hookConfig = {
   logLevel: 'info',
 };
 
+/** @type {import('esbuild').BuildOptions} */
+const uninstallConfig = {
+  entryPoints: ['src/hooks/uninstall.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node20',
+  format: 'cjs',
+  outfile: 'dist/uninstall.cjs',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+};
+
 // Build the hook independently while the host and webview are still under development.
-const targets = process.argv.includes('--hook') ? [hookConfig] : [extensionConfig, webviewConfig, hookConfig];
+const targets = process.argv.includes('--hook') ? [hookConfig] : [extensionConfig, webviewConfig, hookConfig, uninstallConfig];
 
 // Use the same targets for the watch and one-time build paths.
 async function main() {
