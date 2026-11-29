@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { build } from '../flow-graph-builder.ts';
 import type { FlowModel } from '../flow-types.ts';
-import { CARD_WIDTH, EDGE_LABEL_HEIGHT, layoutHorizontal, type LayoutResult } from './horizontal-layout.ts';
+import { CARD_WIDTH, layoutHorizontal, type LayoutResult } from './horizontal-layout.ts';
 
 /** Makes a model with explicit edges so ranking can be tested independently of graph construction. */
 function graph(ids: string[], links: [string, string][]): FlowModel {
@@ -27,7 +27,7 @@ function expectGeometry(model: FlowModel, layout: LayoutResult) {
   expect(Object.keys(layout.routes).sort()).toEqual(model.edges.map(({ id }) => id).sort());
 
   for (const { id, from, to } of model.edges) {
-    const { points, label, labelWidth, path } = layout.routes[id];
+    const { points, label, labelWidth, labelHeight, path } = layout.routes[id];
     const start = points[0];
     const end = points.at(-1)!;
     const source = layout.cards[from];
@@ -63,7 +63,7 @@ function expectGeometry(model: FlowModel, layout: LayoutResult) {
     }
 
     expect(labelOnRoute).toBe(true);
-    boxes.push({ x: label.x - labelWidth / 2, y: label.y - EDGE_LABEL_HEIGHT / 2, w: labelWidth, h: EDGE_LABEL_HEIGHT });
+    boxes.push({ x: label.x - labelWidth / 2, y: label.y - labelHeight / 2, w: labelWidth, h: labelHeight });
   }
 
   for (const [index, a] of boxes.entries()) {
@@ -75,7 +75,37 @@ function expectGeometry(model: FlowModel, layout: LayoutResult) {
   }
 }
 
+function expectLabelClearance(layout: LayoutResult) {
+  for (const [id, label] of Object.entries(layout.routes)) {
+    const box = {
+      left: label.label.x - label.labelWidth / 2, right: label.label.x + label.labelWidth / 2,
+      top: label.label.y - label.labelHeight / 2, bottom: label.label.y + label.labelHeight / 2,
+    };
+    for (const [otherId, route] of Object.entries(layout.routes)) {
+      if (id === otherId) continue;
+      for (let i = 1; i < route.points.length; i++) {
+        const a = route.points[i - 1];
+        const b = route.points[i];
+        const intersects = a.x === b.x
+          ? a.x > box.left && a.x < box.right && Math.min(a.y, b.y) < box.bottom && Math.max(a.y, b.y) > box.top
+          : a.y > box.top && a.y < box.bottom && Math.min(a.x, b.x) < box.right && Math.max(a.x, b.x) > box.left;
+        expect(intersects, `edge ${otherId} crosses label ${id}`).toBe(false);
+      }
+    }
+  }
+}
+
 describe('horizontal flow layout', () => {
+  it.each([60, 150, 250, 301])('keeps %i-pixel labels clear of other edges in dense corridors', (width) => {
+    const model = graph(['a', 'b', 'c', 'd'], [
+      ['a', 'b'], ['a', 'b'], ['b', 'c'], ['c', 'd'], ['a', 'd'], ['d', 'a'], ['c', 'c'],
+    ]);
+    const layout = layoutHorizontal(model, (key) => key.startsWith('edge:') ? width : 80);
+
+    expectGeometry(model, layout);
+    expectLabelClearance(layout);
+  });
+
   it('keeps a deep cross-stage chain left to right and moves a late caller next to its target', () => {
     const chain = Array.from({ length: 16 }, (_, i) => `step-${i}`);
     const last = chain.at(-1)!;
@@ -127,6 +157,20 @@ describe('horizontal flow layout', () => {
     expectGeometry(model, layout);
   });
 
+  it('reserves measured wrapped label heights for parallel, return and long edges', () => {
+    const model = graph(['a', 'b', 'c'], [
+      ['a', 'b'], ['a', 'b'], ['b', 'c'], ['a', 'c'], ['c', 'a'], ['b', 'b'],
+    ]);
+    const layout = layoutHorizontal(model, (key) => {
+      if (key.startsWith('edge-height:')) return 70 + Number(key.slice('edge-height:'.length)) * 10;
+      if (key.startsWith('edge:')) return 200;
+      return 80;
+    });
+
+    expect(Object.values(layout.routes).map((route) => route.labelHeight)).toEqual([70, 80, 90, 100, 110, 120]);
+    expectGeometry(model, layout);
+  });
+
   it('gives parallel edges separate tracks, ports, and labels on dense fan-out and fan-in', () => {
     const leaves = Array.from({ length: 12 }, (_, index) => `leaf-${index}`);
     const links: [string, string][] = leaves.flatMap((id) => [['start', id], ['start', id], [id, 'end']]);
@@ -140,6 +184,7 @@ describe('horizontal flow layout', () => {
     expect(new Set(outgoing.filter((points) => points.length > 2).map((points) => points[1].x)).size)
       .toBe(outgoing.filter((points) => points.length > 2).length);
     expectGeometry(model, layout);
+    expectLabelClearance(layout);
     expect(layoutHorizontal(model, measure)).toEqual(layout);
   });
 

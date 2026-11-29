@@ -132,7 +132,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     const openFiles = new Set([...panels.values()].map((t) => t.activeLogFile));
     const picked = await vscode.window.showQuickPick(
       summaries.map((s) => ({
-        label: s.question.slice(0, 90) || basename(s.file),
+        label: s.question || basename(s.file),
         description: s.label,
         detail: openFiles.has(s.file) ? 'Open in tab' : undefined,
         file: s.file,
@@ -221,7 +221,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       }
       for (const tab of [...panels.values()]) tab.panel.dispose();
       modelCache.clear();
-      void vscode.window.showInformationMessage('Clear Flow: Removed local AI agent hooks and captured flow data for this workspace.');
+      void vscode.window.showInformationMessage('Clear Flow: Removed hooks and captured flow data for this workspace.');
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void ensureWorkspaceHooks(ctx, logsDir, false);
@@ -307,11 +307,11 @@ async function enableChatHooksSetting(folderUri?: vscode.Uri): Promise<void> {
 async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: string, explicit: boolean): Promise<void> {
   const folders = vscode.workspace.workspaceFolders ?? [];
   if (!folders.length) {
-    if (explicit) void vscode.window.showWarningMessage('Clear Flow: Open a repository folder first to configure AI agent hooks.');
+    if (explicit) void vscode.window.showWarningMessage('Clear Flow: Open a repository folder first.');
     return;
   }
   if (!vscode.workspace.isTrusted) {
-    if (explicit) void vscode.window.showWarningMessage('Clear Flow: Trust this workspace first to enable local AI agent hooks.');
+    if (explicit) void vscode.window.showWarningMessage('Clear Flow: Trust this workspace first to enable Clear Flow.');
     return;
   }
 
@@ -319,7 +319,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
   try {
     scriptPath = stageHookScript(ctx, logsDir);
   } catch (err) {
-    if (explicit) void vscode.window.showErrorMessage(`Clear Flow: Could not prepare the hook script: ${(err as Error).message}`);
+    if (explicit) void vscode.window.showErrorMessage(`Clear Flow: Setup failed: ${(err as Error).message}`);
     return;
   }
   let gitFolders = 0;
@@ -363,7 +363,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
 
     const agentList = providers.map((p) => PROVIDER_LABELS[p]).join(', ');
     const choice = await vscode.window.showInformationMessage(
-      `Enable Clear Flow in "${folder.name}"? This configures local turn-capture hooks for ${agentList}`,
+      `Enable Clear Flow in "${folder.name}"? This connects Clear Flow to ${agentList} in this workspace.`,
       'Enable',
       'Not in this repo',
     );
@@ -375,9 +375,9 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
         if (providers.includes('copilot')) await enableChatHooksSetting(folder.uri);
         await ctx.workspaceState.update(APPROVED_KEY + root, true);
         await ctx.workspaceState.update(DECLINED_KEY + root, false);
-        void showEnabledMessage(folder.name, providers);
+        void vscode.window.showInformationMessage(formatEnabledMessage(folder.name, providers));
       } catch (err) {
-        void vscode.window.showErrorMessage(`Clear Flow: Failed to write hooks in "${folder.name}": ${(err as Error).message}`);
+        void vscode.window.showErrorMessage(`Clear Flow: Could not enable in "${folder.name}": ${(err as Error).message}`);
       }
     } else if (choice === 'Not in this repo') {
       await ctx.workspaceState.update(DECLINED_KEY + root, true);
@@ -385,7 +385,7 @@ async function ensureWorkspaceHooks(ctx: vscode.ExtensionContext, logsDir: strin
   }
 
   if (explicit && gitFolders === 0) {
-    void vscode.window.showWarningMessage('Clear Flow: Hook setup requires a workspace folder at the root of a Git repository.');
+    void vscode.window.showWarningMessage('Clear Flow: Open a Git repository root folder to enable Clear Flow.');
   }
 }
 
@@ -397,16 +397,6 @@ export function formatEnabledMessage(folderName: string, providers: readonly Age
     providers.includes('codex') ? 'Codex needs a one-time hook approval.' : '',
   ].filter(Boolean).join(' ');
   return `Clear Flow is enabled in "${folderName}". ${notes || 'Ask your agent a code question.'}`;
-}
-
-/** Confirms setup and tells the user how to start capturing with each enabled agent. */
-async function showEnabledMessage(folderName: string, providers: readonly AgentProvider[]) {
-  const action = providers.includes('codex') ? 'Codex Setup Steps' : undefined;
-  const choice = await vscode.window.showInformationMessage(
-    formatEnabledMessage(folderName, providers),
-    ...(action ? [action] : []),
-  );
-  if (choice === action) await vscode.commands.executeCommand('clearFlow.openCodexFlow');
 }
 
 /** What the user does next for each agent once hooks are installed. Codex is the only one needing an extra approval. */

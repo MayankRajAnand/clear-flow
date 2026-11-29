@@ -1,6 +1,6 @@
 {
   "name": "clear-flow",
-  "displayName": "Clear Flow: Code Flow Visualizer for Copilot, Claude Code & Codex",
+  "displayName": "Clear Flow",
   "description": "Turn GitHub Copilot, Claude Code & OpenAI Codex explanations into interactive, LSP-verified code flow diagrams & step-by-step walkthroughs - 100% local, zero extra AI tokens.",
   "version": "0.1.0",
   "publisher": "clear-flow",

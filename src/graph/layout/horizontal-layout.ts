@@ -9,8 +9,7 @@ export const EDGE_LABEL_HEIGHT = 24;
 const PADDING = 20;
 const CARD_GAP = 38;
 const TRACK_GAP = 18;
-const LABEL_GAP = EDGE_LABEL_HEIGHT + 4;
-const HALF_LABEL = EDGE_LABEL_HEIGHT / 2;
+const LABEL_GAP = 4;
 const LABEL_CLEARANCE = 20;
 
 /** Measures the height of a card by its `card:<node id>` key. */
@@ -26,6 +25,7 @@ export interface Route {
   path: string;
   label: Point;
   labelWidth: number;
+  labelHeight: number;
 }
 
 export interface LayoutResult {
@@ -49,6 +49,7 @@ interface EdgePlan {
   exit: Track;
   entry: Track;
   labelWidth: number;
+  labelHeight: number;
   row: number;
 }
 
@@ -87,18 +88,18 @@ function placeLocalRows(groups: EdgePlan[][], bodyTop: number): number {
   let bottom = bodyTop;
   for (const group of groups) {
     group.sort((a, b) => a.entry.y - b.entry.y);
-    let nextRow = bodyTop + HALF_LABEL;
+    let nextRow = bodyTop;
     for (const plan of group) {
-      plan.row = Math.max(nextRow, plan.entry.y);
-      nextRow = plan.row + LABEL_GAP;
-      bottom = Math.max(bottom, plan.row + HALF_LABEL);
+      plan.row = Math.max(nextRow + plan.labelHeight / 2, plan.entry.y);
+      nextRow = plan.row + plan.labelHeight / 2 + LABEL_GAP;
+      bottom = Math.max(bottom, plan.row + plan.labelHeight / 2);
     }
   }
   return bottom;
 }
 
 /** Builds a route through the reserved horizontal label row and vertical corridor tracks. */
-function buildRoute(plan: EdgePlan, cards: Record<string, Box>): Route {
+function buildRoute(plan: EdgePlan, cards: Record<string, Box>, labelX?: number): Route {
   const { edge, columnSpan, exit, entry, row } = plan;
   const source = cards[edge.from];
   const points: Point[] = [{ x: source.x + source.w, y: exit.y }];
@@ -110,10 +111,11 @@ function buildRoute(plan: EdgePlan, cards: Record<string, Box>): Route {
     columnSpan,
     points,
     path: roundedPath(points),
-    label: { x: (exit.x + entry.x) / 2, y: row },
+    label: { x: labelX ?? (exit.x + entry.x) / 2, y: row },
     labelWidth: columnSpan === 1 && cards[edge.to].x > source.x
       ? Math.min(plan.labelWidth, Math.abs(entry.x - exit.x) - LABEL_CLEARANCE)
       : plan.labelWidth,
+    labelHeight: plan.labelHeight,
   };
 }
 
@@ -143,8 +145,11 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
     const measuredWidth = measure(`edge:${edge.id}`);
     const labelWidth = measuredWidth !== undefined && Number.isFinite(measuredWidth) && measuredWidth > 0
       ? measuredWidth
-      : 100 + (edge.label?.length ?? 14) * 8;
-    const plan = { edge, columnSpan: Math.abs(to - from), exit, entry, labelWidth, row: 0 };
+      : Math.min(300, 100 + (edge.label?.length ?? 14) * 8);
+    const measuredHeight = measure(`edge-height:${edge.id}`);
+    const labelHeight = measuredHeight !== undefined && Number.isFinite(measuredHeight) && measuredHeight > 0
+      ? measuredHeight : EDGE_LABEL_HEIGHT;
+    const plan = { edge, columnSpan: Math.abs(to - from), exit, entry, labelWidth, labelHeight, row: 0 };
     plans.push(plan);
 
     if (to === from + 1) {
@@ -178,7 +183,7 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
   }));
   const stacks = heights.map((stack) => stack.reduce((sum, height) => sum + height, 0) + (stack.length - 1) * CARD_GAP);
   const tallest = stacks.reduce((max, height) => Math.max(max, height), 0);
-  const bodyTop = PADDING + HALF_LABEL + topRows.length * LABEL_GAP;
+  const bodyTop = PADDING + topRows.reduce((sum, plan) => sum + plan.labelHeight + LABEL_GAP, 0);
   const cards: Record<string, Box> = Object.create(null);
   columns.forEach((column, index) => {
     const x = corridors[index].x + corridors[index].width;
@@ -202,10 +207,31 @@ export function layoutHorizontal(model: FlowModel, measure: Measure): LayoutResu
   }
 
   const bottomStart = Math.max(bodyTop + tallest, placeLocalRows(adjacentByColumn, bodyTop));
-  topRows.forEach((plan, index) => { plan.row = bodyTop - (index + 1) * LABEL_GAP; });
-  bottomRows.forEach((plan, index) => { plan.row = bottomStart + (index + 1) * LABEL_GAP; });
+  let top = bodyTop;
+  topRows.forEach((plan) => {
+    top -= LABEL_GAP + plan.labelHeight / 2;
+    plan.row = top;
+    top -= plan.labelHeight / 2;
+  });
+  let bottom = bottomStart;
+  bottomRows.forEach((plan) => {
+    bottom += LABEL_GAP + plan.labelHeight / 2;
+    plan.row = bottom;
+    bottom += plan.labelHeight / 2;
+  });
 
-  const routes = Object.fromEntries(plans.map((plan) => [plan.edge.id, buildRoute(plan, cards)]));
-  const height = bottomStart + bottomRows.length * LABEL_GAP + HALF_LABEL + PADDING;
+  const routes = Object.fromEntries(plans.map((plan) => {
+    const from = rank.get(plan.edge.from)!;
+    const to = rank.get(plan.edge.to)!;
+    // Outside rows can put their label over a card column, clear of vertical corridor tracks.
+    const column = to <= from ? from : to > from + 1 ? from + 1 : undefined;
+    const corridor = corridors[to];
+    const labelX = column !== undefined
+      ? plan.labelWidth <= CARD_WIDTH - 4
+        ? corridors[column].x + corridors[column].width + CARD_WIDTH / 2 : undefined
+      : corridor.x + (corridor.width + (corridor.exits.length - corridor.entries.length) * TRACK_GAP) / 2;
+    return [plan.edge.id, buildRoute(plan, cards, labelX)];
+  }));
+  const height = bottom + PADDING;
   return { cards, routes, width, height };
 }

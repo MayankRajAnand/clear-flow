@@ -71,7 +71,7 @@ Click **▶ Step-by-Step Walkthrough** in the header (or click any **`Step N`** 
 4. Open **GitHub Copilot Chat** (in **Agent** mode), **Claude Code**, or **OpenAI Codex** and ask how any feature, request flow, or module works.
 5. When the answer finishes, click **Visualize Code Flow** in the notification toast — or click the **Visualize Code Flow** hierarchy icon in the top-right of the Chat panel title bar.
 6. **Explore your code flow:**
-   - **Click** any symbol title, `file:line` subtitle, bullet citation, folded helper call, or solid edge label to jump straight to that line in the editor.
+   - **Click** any symbol title, `file:line` subtitle, bullet citation, folded helper call, or solid edge label to jump straight to that line in the editor. Long edge labels open in a scrollable detail view, where source-linked labels remain clickable.
    - **Click `▶ Step-by-Step Walkthrough`** to step through the execution order (`Step 1` → `Step 2` → …).
    - **Right-click** any card or edge pill to **✦ Explain with AI** or copy its Markdown summary.
    - **Click `Copy Mermaid`** in the header to export a verified Mermaid flowchart for your PR or documentation.

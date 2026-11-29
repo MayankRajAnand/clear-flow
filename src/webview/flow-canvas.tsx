@@ -6,7 +6,7 @@
  * It provides semantic symbol cards, hover/walkthrough spotlighting, context menus, Mermaid copy,
  * and a step-by-step guided walkthrough with viewport framing.
  */
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow,
@@ -14,7 +14,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './flow-canvas.css';
-import { CARD_WIDTH, EDGE_LABEL_HEIGHT, layoutHorizontal, type Route } from '../graph/layout/horizontal-layout.ts';
+import { CARD_WIDTH, layoutHorizontal, type Route } from '../graph/layout/horizontal-layout.ts';
 import type { Bullet, FlowEdge, FlowModel, FlowNode, Inline, Loc } from '../graph/flow-types.ts';
 
 import { walkthroughViewport } from './walkthrough-viewport.ts';
@@ -70,7 +70,7 @@ interface InteractionState {
   openMenu: (e: React.MouseEvent, target: ExplainTarget) => void;
   onHoverNode: (id: string | undefined) => void;
   onHoverEdge: (id: string | undefined) => void;
-  onMeasureEdge: (id: string, width: number) => void;
+  onMeasureEdge: (id: string, width: number, height: number) => void;
   onSelectStep: (stepIdx: number) => void;
   isPreview: boolean;
   hasFocus: boolean;
@@ -229,7 +229,7 @@ function GraphLoader({ status }: { status: LoadingStatus }) {
         </div>
         <h2 className="loader-title">{status.title || 'Building Code Graph…'}</h2>
         <p className="loader-detail">{status.detail || 'Analyzing repository symbols and call hierarchy…'}</p>
-        {status.question && <p className="loader-question">“{status.question.slice(0, 140)}{status.question.length > 140 ? '…' : ''}”</p>}
+        {status.question && <p className="loader-question">“{status.question}”</p>}
         <div className="loader-bar-track">
           <div className="loader-bar-fill" style={{ width: `${pct}%` }} />
         </div>
@@ -412,11 +412,14 @@ type RoutedEdge = Edge<RoutedData, 'routed'>;
 function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
   const ctx = useContext(InteractionCtx);
   const labelRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const detailId = useId();
+  const [detailOpen, setDetailOpen] = useState(false);
   const onMeasureEdge = ctx.onMeasureEdge;
   useLayoutEffect(() => {
     const label = labelRef.current;
     if (!label) return;
-    const observer = new ResizeObserver(() => onMeasureEdge(id, label.offsetWidth + 1));
+    const observer = new ResizeObserver(() => onMeasureEdge(id, label.offsetWidth + 1, label.offsetHeight + 1));
     observer.observe(label);
     return () => observer.disconnect();
   }, [id, onMeasureEdge]);
@@ -426,6 +429,7 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
 
   const edgeStepNum = ctx.edgeStepMap.get(id);
   const displayText = edge.label ?? (edgeStepNum !== undefined ? '' : text);
+  const hasLongLabel = displayText.length > 100;
   const bridgeMeta = ctx.bridgeEdgeMap.get(id);
   const isPrimarySpine = edgeStepNum !== undefined;
   const isLongJump = route.columnSpan > 1;
@@ -444,10 +448,9 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
         <div
           ref={labelRef}
           className={`edge-label pill-${edge.kind} ${stateClass} ${bridgeMeta ? 'pill-bridge' : ''} nodrag nopan`.trim()}
-          title={`${fromNode?.title ?? ''} → ${toNode?.title ?? ''} (${text})${bridgeMeta ? ` — Connects Q${bridgeMeta.fromChapterNum} to Q${bridgeMeta.toChapterNum}: ${bridgeMeta.toTitle}` : ''} — Right-click for actions`}
+          title={hasLongLabel ? 'Connection — right-click for actions' : `${fromNode?.title ?? ''} → ${toNode?.title ?? ''} (${text})${bridgeMeta ? ` — Connects Q${bridgeMeta.fromChapterNum} to Q${bridgeMeta.toChapterNum}: ${bridgeMeta.toTitle}` : ''} — Right-click for actions`}
           style={{
             transform: `translate(-50%, -50%) translate(${route.label.x}px, ${route.label.y}px)`,
-            height: EDGE_LABEL_HEIGHT,
           }}
           onMouseEnter={() => ctx.onHoverEdge(id)}
           onMouseLeave={() => ctx.onHoverEdge(undefined)}
@@ -460,7 +463,23 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
               Step {edgeStepNum}
             </span>
           )}
-          {displayText && (edge.site
+          {hasLongLabel ? (
+            <button
+              type="button"
+              className="edge-label-text edge-detail-trigger nodrag nopan"
+              aria-haspopup="dialog"
+              aria-controls={detailId}
+              aria-expanded={detailOpen}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                detailRef.current?.showPopover();
+                detailRef.current?.querySelector('button')?.focus();
+              }}
+            >
+              Show connection label
+            </button>
+          ) : displayText && (edge.site
             ? <SourceLink loc={edge.site} className="edge-label-text">{displayText}</SourceLink>
             : <span className="edge-label-text">{displayText}</span>)}
           {fromNode && toNode && (
@@ -480,6 +499,24 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
             </button>
           )}
         </div>
+        {hasLongLabel && (
+          <div
+            ref={detailRef}
+            id={detailId}
+            className="edge-detail nodrag nopan"
+            popover="auto"
+            role="dialog"
+            aria-label="Connection label"
+            onToggle={(e) => setDetailOpen(e.currentTarget.matches(':popover-open'))}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="edge-detail-header">
+              <strong>Connection label</strong>
+              <button type="button" onClick={() => detailRef.current?.hidePopover()}>Close</button>
+            </div>
+            <p>{edge.site ? <SourceLink loc={edge.site}>{displayText}</SourceLink> : displayText}</p>
+          </div>
+        )}
       </EdgeLabelRenderer>
     </>
   );
@@ -630,7 +667,7 @@ function Diagram({
   isPreview: boolean;
 }) {
   const [heights, setHeights] = useState<Record<string, number>>({});
-  const [edgeWidths, setEdgeWidths] = useState<Record<string, number>>({});
+  const [edgeSizes, setEdgeSizes] = useState<Record<string, number>>({});
   const [hoveredNodeId, setHoveredNodeId] = useState<string>();
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>();
   const { getViewport, setViewport } = useReactFlow();
@@ -660,7 +697,7 @@ function Diagram({
   const keys = useMemo(() => model.nodes.map((n) => `card:${n.id}`), [model.nodes]);
   const ready = keys.every((k) => heights[k] !== undefined);
 
-  const L = useMemo(() => layoutHorizontal(model, (k) => heights[k] ?? edgeWidths[k]), [model, heights, edgeWidths]);
+  const L = useMemo(() => layoutHorizontal(model, (k) => heights[k] ?? edgeSizes[k]), [model, heights, edgeSizes]);
 
   // Compute active focus set:
   // 1. Hovered edge -> spotlights that single edge and its 2 endpoints.
@@ -718,8 +755,9 @@ function Diagram({
   const onHoverEdge = useCallback((id: string | undefined) => {
     setHoveredEdgeId((prev) => (prev === id ? prev : id));
   }, []);
-  const onMeasureEdge = useCallback((id: string, width: number) => {
-    setEdgeWidths((prev) => prev[`edge:${id}`] === width ? prev : { ...prev, [`edge:${id}`]: width });
+  const onMeasureEdge = useCallback((id: string, width: number, height: number) => {
+    setEdgeSizes((prev) => prev[`edge:${id}`] === width && prev[`edge-height:${id}`] === height
+      ? prev : { ...prev, [`edge:${id}`]: width, [`edge-height:${id}`]: height });
   }, []);
 
   const interactionValue = useMemo<InteractionState>(() => ({
@@ -993,17 +1031,17 @@ function StepText({ text }: { text: string }) {
 const EMPTY_COPY: Record<Exclude<EmptyStateInfo['reason'], 'idle'>, { title: string; body: string; action?: { type: 'trustWorkspace' | 'setupHooks'; label: string } }> = {
   untrusted: {
     title: 'Trust This Workspace',
-    body: 'Clear Flow installs agent hooks and reads your code only in trusted workspaces.',
+    body: 'Clear Flow only runs and reads your code in trusted workspaces.',
     action: { type: 'trustWorkspace', label: 'Manage Workspace Trust' },
   },
   'no-repo': {
     title: 'Open a Git Repository',
-    body: 'Clear Flow installs its agent hooks at the root of a Git repository. Open that folder with File → Open Folder.',
+    body: 'Clear Flow works in Git repository folders. Open a repository root with File → Open Folder.',
   },
   'hooks-off': {
-    title: 'Enable Clear Flow Hooks',
-    body: 'Clear Flow captures answers through local hooks for Copilot, Claude Code, and Codex. They stay out of git status.',
-    action: { type: 'setupHooks', label: 'Enable Agent Hooks' },
+    title: 'Enable Clear Flow',
+    body: 'Enable Clear Flow to capture code explanations from Copilot, Claude Code, and Codex in this workspace.',
+    action: { type: 'setupHooks', label: 'Enable Clear Flow' },
   },
 };
 

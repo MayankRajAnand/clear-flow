@@ -24,14 +24,13 @@ body { overflow-wrap: anywhere; background: var(--bg); color: var(--fg); font: 1
   color: var(--vscode-editor-selectionForeground, var(--fg));
 }
 .app { display: flex; flex-direction: column; height: 100%; }
-header { padding: 10px 16px; flex: none; background: var(--bg); z-index: 5; border-bottom: 1px solid var(--line); }
+header { padding: 10px 16px; flex: none; max-height: 50%; overflow: auto; box-sizing: border-box; background: var(--bg); z-index: 5; border-bottom: 1px solid var(--line); }
 
 /* Header & Clean Minimal Toolbar */
 .header-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .header-title-wrap { flex: 1; min-width: 220px; }
 .question {
   margin: 0; font-size: 13px; font-weight: 600; color: var(--fg);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .caption { margin: 3px 0 0; font-size: 12px; color: var(--muted); max-width: 880px; }
 
@@ -178,7 +177,7 @@ header { padding: 10px 16px; flex: none; background: var(--bg); z-index: 5; bord
 
 /* Full-screen Loader & Empty States */
 .loader-wrap, .empty-state {
-  display: flex; align-items: center; justify-content: center; height: 100%; padding: 24px; box-sizing: border-box;
+  display: flex; align-items: safe center; justify-content: safe center; height: 100%; padding: 24px; box-sizing: border-box; overflow: auto;
 }
 .loader-card, .empty-card {
   max-width: 480px; width: 100%; padding: 28px 26px; border-radius: 12px; text-align: center;
@@ -316,7 +315,7 @@ a:hover, a:focus-visible { text-decoration: underline; }
   background: var(--link); color: var(--vscode-button-foreground, #fff);
 }
 .topic-title {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; overflow-wrap: anywhere;
 }
 .subq-chip {
   display: inline-flex; align-items: center; justify-content: center;
@@ -348,7 +347,7 @@ a:hover, a:focus-visible { text-decoration: underline; }
 .card .tag { font-size: 11px; font-weight: 600; color: var(--muted); }
 .card .title { display: block; padding-right: 22px; font-weight: 600; font-size: 13.8px; color: var(--fg); overflow-wrap: break-word; }
 .card .title:hover { color: var(--link); }
-.card .file { display: inline-block; font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 1px; }
+.card .file { display: inline-block; max-width: 100%; font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 1px; }
 .card .file:hover { color: var(--link); }
 
 .card-top-actions {
@@ -403,17 +402,21 @@ a:hover, a:focus-visible { text-decoration: underline; }
 
 .edge-label {
   position: absolute; pointer-events: all; z-index: 4;
-  box-sizing: border-box; width: max-content;
+  box-sizing: border-box; width: max-content; max-width: 300px; min-height: 24px;
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 10.8px; font-weight: 500; line-height: 1.3; padding: 2px 7px; border-radius: 99px;
   background: color-mix(in srgb, var(--bg) 95%, var(--code-bg));
   color: var(--muted);
   border: 1px solid color-mix(in srgb, var(--line) 90%, var(--fg) 10%);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
-  white-space: nowrap;
+  white-space: normal; overflow-wrap: anywhere;
   transition: opacity 0.15s ease, border-color 0.15s ease;
 }
 .edge-label-text { min-width: 0; }
+.edge-detail-trigger {
+  border: 0; padding: 0; background: transparent; color: var(--link); font: inherit; text-align: left; cursor: pointer;
+}
+.edge-detail-trigger:hover { text-decoration: underline; }
 .edge-label > :not(.edge-label-text) { flex-shrink: 0; }
 .edge-step-num {
   display: inline-flex; align-items: center;
@@ -447,6 +450,20 @@ a:hover, a:focus-visible { text-decoration: underline; }
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 .edge-label.edge-dimmed { opacity: 0.25; }
+
+.edge-detail {
+  position: fixed; inset: 0; margin: auto; box-sizing: border-box; pointer-events: auto;
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  padding: 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--vscode-menu-background, var(--bg)); color: var(--fg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+.edge-detail-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.edge-detail-header button {
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--code-bg); color: var(--fg); font: inherit; cursor: pointer;
+}
+.edge-detail p { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Right-click context menu */
 .ctx-menu {

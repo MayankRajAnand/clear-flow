@@ -1,6 +1,9 @@
-import { EDGE_LABEL_HEIGHT, type Box, type Route } from '../graph/layout/horizontal-layout.ts';
+import type { Box, Route } from '../graph/layout/horizontal-layout.ts';
 
-/** Fit the target, caller, and the complete routed connection into the canvas. */
+const READABLE_ZOOM = 0.65;
+const MIN_FOCUS_IMPROVEMENT = 1.2;
+
+/** Fit the relationship, or focus just the target when that is substantially more readable. */
 export function walkthroughViewport(
   size: { width: number; height: number },
   target: Box,
@@ -21,13 +24,19 @@ export function walkthroughViewport(
     }
     left = Math.min(left, route.label.x - route.labelWidth / 2);
     right = Math.max(right, route.label.x + route.labelWidth / 2);
-    top = Math.min(top, route.label.y - EDGE_LABEL_HEIGHT / 2);
-    bottom = Math.max(bottom, route.label.y + EDGE_LABEL_HEIGHT / 2);
+    top = Math.min(top, route.label.y - route.labelHeight / 2);
+    bottom = Math.max(bottom, route.label.y + route.labelHeight / 2);
   }
-  const zoom = Math.min(0.95, (size.width - 2 * pad) / (right - left), (size.height - 2 * pad) / (bottom - top));
-  return {
-    x: size.width / 2 - (left + right) / 2 * zoom,
-    y: size.height / 2 - (top + bottom) / 2 * zoom,
-    zoom,
+  const fit = (left: number, top: number, right: number, bottom: number) => {
+    const zoom = Math.min(0.95, (size.width - 2 * pad) / (right - left), (size.height - 2 * pad) / (bottom - top));
+    return {
+      x: size.width / 2 - (left + right) / 2 * zoom,
+      y: size.height / 2 - (top + bottom) / 2 * zoom,
+      zoom,
+    };
   };
+  const relationship = fit(left, top, right, bottom);
+  const active = fit(target.x, target.y, target.x + target.w, target.y + target.h);
+  if (relationship.zoom < READABLE_ZOOM && active.zoom >= relationship.zoom * MIN_FOCUS_IMPROVEMENT) return active;
+  return relationship;
 }
