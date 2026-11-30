@@ -17,7 +17,7 @@ When you ask **GitHub Copilot Chat**, **Claude Code**, or **OpenAI Codex** how a
 | **Plain-English Narrative on Cards** | No | No (raw AST dump of 50+ nodes) | Yes | **Yes — Curated to your question's anchor symbols** |
 | **Bridges Uncited Helper Functions** | No | Manual expansion | No | **Yes — Auto-bridges 1–4 hops (`calls via h1 → h2`)** |
 | **Interactive Step-by-Step Walkthrough** | No | No | Static slides | **Yes — 1-Node + 1-Edge Spotlight with pinned controls** |
-| **Multi-Turn Follow-Up Merging (`Q1 → Q2`)** | Lost in scrollback | Overwrites view | Separate diagrams | **Yes — Automatically links related follow-up questions** |
+| **Multi-Turn Follow-Up Merging** | Lost in scrollback | Overwrites view | Separate diagrams | **Yes — Automatically links related follow-up questions** |
 | **Extra Token Cost / API Keys Required** | Extra prompt tokens | $0 | $19–$50/mo subscription | **$0 — Zero extra LLM calls, 100% local** |
 
 ---
@@ -56,6 +56,7 @@ Click **▶ Step-by-Step Walkthrough** in the header (or click any **`Step N`** 
 ### 5. Multi-Turn Session Evolution (`Q1 → Q2`) & Multi-Tab Isolation
 - **Related Follow-Ups Merge Automatically:** Ask `Q1` (*"How does applet initialization work?"*), then ask a related follow-up `Q2` (*"How does error recovery work during init?"*). Clear Flow automatically merges `Q1 · Q2` into the active diagram tab and shows how `Q2` connects to `Q1`.
 - **Unrelated Questions Open in a New Tab:** Switch topics (or include `"new graph"` / `"fresh graph"` in your prompt) and Clear Flow opens a separate native VS Code editor tab (`Graph: <question>`), preserving your earlier diagrams.
+- **Exact Walkthrough Labels:** `Answering:` shows the captured question. Card topic headers preserve the answer's section headings (or the question for an untitled introduction), and `Connected from` names the linked source symbol, never an invented question or part number.
 
 ### 6. 1-Hop Context-Curated "Explain with AI" & 1-Click Verified Mermaid Export
 - **✦ Explain with AI (`⋯` or Right-Click):** Right-click any card or connection arrow and choose **✦ Explain with AI**. Clear Flow pre-fills your chat input with the symbol's exact `file:line` span, summary bullets, and its **1-hop incoming and outgoing connections** in the graph.

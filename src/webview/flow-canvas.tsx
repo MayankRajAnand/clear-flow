@@ -18,46 +18,12 @@ import { CARD_WIDTH, layoutHorizontal, type Route } from '../graph/layout/horizo
 import type { Bullet, FlowEdge, FlowModel, FlowNode, Inline, Loc } from '../graph/flow-types.ts';
 
 import { walkthroughViewport } from './walkthrough-viewport.ts';
+import { buildWalkthrough, type BridgeEdgeMeta, type NodeChapterMeta, type WalkthroughStep } from './walkthrough-model.ts';
 import type { EmptyStateInfo, ExplainTarget, HostMessage, LoadingStatus, WebviewMessage } from './messages.ts';
 
 declare function acquireVsCodeApi(): { postMessage(msg: WebviewMessage): void };
 const vscode = acquireVsCodeApi();
 const open = (loc: Loc) => vscode.postMessage({ type: 'open', loc });
-
-interface Chapter {
-  chapterNum: number;
-  title: string;
-  notes: Inline[][];
-  nodeIds: string[];
-  firstStepIdx: number;
-}
-
-/** One atomic step in the guided walkthrough: focuses a single target node and its primary incoming edge (when one exists). */
-interface WalkthroughStep {
-  stepNumber: number;
-  node: FlowNode;
-  edge?: FlowEdge;
-  fromNode?: FlowNode;
-  chapterNum?: number;
-  chapterTitle?: string;
-  fromChapterNum?: number;
-  fromChapterTitle?: string;
-  isNewChapter: boolean;
-  chapterNotes: Inline[][];
-}
-
-interface NodeChapterMeta {
-  chapterNum: number;
-  title: string;
-  isFirstInChapter: boolean;
-  firstStepIdx: number;
-}
-
-interface BridgeEdgeMeta {
-  fromChapterNum: number;
-  toChapterNum: number;
-  toTitle: string;
-}
 
 interface MenuState {
   x: number;
@@ -113,14 +79,6 @@ function cleanCardTitle(raw: string): string {
     return raw.split('/').pop() || raw;
   }
   return raw;
-}
-
-/** Removes leading step, question, or numbering prefixes (e.g. `1.`, `Step 2:`, `Q1:`) from stage titles. */
-function cleanChapterTitle(raw: string, fallbackIndex: number): string {
-  const stripped = raw
-    .replace(/^(?:(?:step|part|q|ans(?:wer)?)\s*\d+\s*[:.—–-]?\s*|\d+[.)]\s*)/i, '')
-    .trim();
-  return stripped || `Part ${fallbackIndex + 1}`;
 }
 
 /** Formats a compact `file:line` subtitle, keeping parent folders when the title is a path or the filename is generic (`main`/`index`). */
@@ -180,7 +138,8 @@ function SourceLink({ loc, className, children }: { loc: Loc; className?: string
 function BulletItem({ b }: { b: Bullet }) {
   return (
     <li className={b.site ? 'site' : undefined}>
-      {b.site && <SourceLink loc={b.site.loc} className="site-link">line {b.site.loc.line} · {b.site.label}</SourceLink>}
+      {/* `b.site.label` already includes the `line N` prefix */}
+      {b.site && <SourceLink loc={b.site.loc} className="site-link">{b.site.label}</SourceLink>}
       {b.site && b.text.length > 0 && ' — '}
       <Text items={b.text} />
       {b.code?.map((c, i) => <pre key={i}>{c}</pre>)}
@@ -309,7 +268,7 @@ function Card({ data }: NodeProps<Node<CardData, 'card'>>) {
       onContextMenu={onCardContext}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      {chapMeta?.isFirstInChapter && (
+      {chapMeta?.isFirstInChapter && chapMeta.title && (
         <button
           type="button"
           disabled={ctx.isPreview}
@@ -448,7 +407,7 @@ function Routed({ id, data, markerEnd }: EdgeProps<RoutedEdge>) {
         <div
           ref={labelRef}
           className={`edge-label pill-${edge.kind} ${stateClass} ${bridgeMeta ? 'pill-bridge' : ''} nodrag nopan`.trim()}
-          title={hasLongLabel ? 'Connection — right-click for actions' : `${fromNode?.title ?? ''} → ${toNode?.title ?? ''} (${text})${bridgeMeta ? ` — Connects Q${bridgeMeta.fromChapterNum} to Q${bridgeMeta.toChapterNum}: ${bridgeMeta.toTitle}` : ''} — Right-click for actions`}
+          title={hasLongLabel ? 'Connection — right-click for actions' : `${fromNode?.title ?? ''} → ${toNode?.title ?? ''} (${text})${bridgeMeta ? ` — ${bridgeMeta.fromTitle} → ${bridgeMeta.toTitle}` : ''} — Right-click for actions`}
           style={{
             transform: `translate(-50%, -50%) translate(${route.label.x}px, ${route.label.y}px)`,
           }}
@@ -1129,124 +1088,8 @@ function App() {
     if (menu?.trigger instanceof HTMLButtonElement) menu.trigger.focus();
   }, [menu, closeMenu]);
 
-  // Build ordered node-by-node walkthrough steps (`1 .. N`), sub-question chapters, and cross-question bridge edge metadata!
-  const { steps, chapters, edgeStepMap, nodeChapterMap, bridgeEdgeMap } = useMemo(() => {
-    if (!model || !model.nodes.length) {
-      return {
-        steps: [] as WalkthroughStep[],
-        chapters: [] as Chapter[],
-        edgeStepMap: new Map<string, number>(),
-        nodeChapterMap: new Map<string, NodeChapterMeta>(),
-        bridgeEdgeMap: new Map<string, BridgeEdgeMeta>(),
-      };
-    }
-
-    const nodeById = new Map(model.nodes.map((n) => [n.id, n]));
-    const orderIdx = new Map(model.nodes.map((n, i) => [n.id, i]));
-    const eStepMap = new Map<string, number>();
-    const nChapMap = new Map<string, NodeChapterMeta>();
-    const bEdgeMap = new Map<string, BridgeEdgeMeta>();
-
-    const rankEdgeKind = (k: FlowEdge['kind']) =>
-      k === 'call' ? 5 : k === 'path' ? 4 : k === 'implements' ? 3 : k === 'reference' ? 2 : 1;
-
-    const incomingByNode = new Map<string, FlowEdge[]>();
-    for (const edge of model.edges) {
-      const incoming = incomingByNode.get(edge.to);
-      if (incoming) incoming.push(edge);
-      else incomingByNode.set(edge.to, [edge]);
-    }
-    // Prefer the strongest verified forward incoming edge so each walkthrough step highlights one clear transition.
-    const pickPrimaryIncomingEdge = (nodeId: string, stepIdx: number): FlowEdge | undefined => {
-      const incoming = incomingByNode.get(nodeId);
-      if (!incoming?.length) return undefined;
-      const forward = incoming.filter((e) => (orderIdx.get(e.from) ?? Infinity) < stepIdx);
-      const verifiedForward = forward.filter((e) => e.kind !== 'gap');
-      const verified = incoming.filter((e) => e.kind !== 'gap');
-      const pool = [verifiedForward, verified, forward, incoming].find((edges) => edges.length) ?? incoming;
-      return pool.slice().sort((a, b) => {
-        const idxA = orderIdx.get(a.from) ?? -1;
-        const idxB = orderIdx.get(b.from) ?? -1;
-        return (rankEdgeKind(b.kind) - rankEdgeKind(a.kind)) || (idxB - idxA);
-      })[0];
-    };
-
-    const chapList: Chapter[] = [];
-    const stageToChapter = new Map<number, Chapter>();
-    model.stages.forEach((s, sIdx) => {
-      const members = model.nodes.filter((n) => n.stage === sIdx).map((n) => n.id);
-      if (members.length > 0) {
-        const firstIdx = Math.min(...members.map((id) => orderIdx.get(id) ?? 0));
-        const ch: Chapter = {
-          chapterNum: chapList.length + 1,
-          title: cleanChapterTitle(s.title, chapList.length),
-          notes: s.notes,
-          nodeIds: members,
-          firstStepIdx: firstIdx,
-        };
-        chapList.push(ch);
-        stageToChapter.set(sIdx, ch);
-      }
-    });
-
-    if (chapList.length >= 2) {
-      for (const ch of chapList) {
-        ch.nodeIds.forEach((id, i) => {
-          nChapMap.set(id, {
-            chapterNum: ch.chapterNum,
-            title: ch.title,
-            isFirstInChapter: i === 0,
-            firstStepIdx: ch.firstStepIdx,
-          });
-        });
-      }
-
-      for (const e of model.edges) {
-        const fromCh = nChapMap.get(e.from);
-        const toCh = nChapMap.get(e.to);
-        if (fromCh && toCh && fromCh.chapterNum !== toCh.chapterNum) {
-          bEdgeMap.set(e.id, {
-            fromChapterNum: fromCh.chapterNum,
-            toChapterNum: toCh.chapterNum,
-            toTitle: toCh.title,
-          });
-        }
-      }
-    }
-
-    const stepList: WalkthroughStep[] = model.nodes.map((node, idx) => {
-      const primaryEdge = pickPrimaryIncomingEdge(node.id, idx);
-      if (primaryEdge) {
-        eStepMap.set(primaryEdge.id, idx + 1);
-      }
-      const ch = stageToChapter.get(node.stage);
-      const prevNode = idx > 0 ? model.nodes[idx - 1] : undefined;
-      const fromNode = primaryEdge ? nodeById.get(primaryEdge.from) : undefined;
-      const fromCh = fromNode ? stageToChapter.get(fromNode.stage) : undefined;
-      const isNewChapter = chapList.length >= 2 && Boolean(ch && (!prevNode || prevNode.stage !== node.stage));
-
-      return {
-        stepNumber: idx + 1,
-        node,
-        edge: primaryEdge,
-        fromNode,
-        chapterNum: ch?.chapterNum,
-        chapterTitle: ch?.title,
-        fromChapterNum: fromCh && ch && fromCh.chapterNum !== ch.chapterNum ? fromCh.chapterNum : undefined,
-        fromChapterTitle: fromCh && ch && fromCh.chapterNum !== ch.chapterNum ? fromCh.title : undefined,
-        isNewChapter,
-        chapterNotes: ch?.notes ?? [],
-      };
-    });
-
-    return {
-      steps: stepList,
-      chapters: chapList,
-      edgeStepMap: eStepMap,
-      nodeChapterMap: nChapMap,
-      bridgeEdgeMap: bEdgeMap,
-    };
-  }, [model]);
+  // Derive ordered walkthrough steps, per-node chapter pills, and cross-section bridge edge labels.
+  const { steps, edgeStepMap, nodeChapterMap, bridgeEdgeMap } = useMemo(() => buildWalkthrough(model), [model]);
 
   // Listen for `model` and `loading` pushes from the extension host, then signal `ready` so the host replays current state.
   useEffect(() => {
@@ -1369,17 +1212,17 @@ function App() {
                 </span>
                 <strong>{cleanCardTitle(currentStep.node.title)}</strong>
                 <SourceLink loc={currentStep.node.loc} className="wt-node-file">{fileSubtitle(currentStep.node)}</SourceLink>
-                {chapters.length > 1 && currentStep.chapterTitle && (
+                {currentStep.question && (
                   <span className="wt-chapter-badge">
-                    Answering: {currentStep.chapterTitle}
+                    Answering: {currentStep.question}
                   </span>
                 )}
-                {currentStep.fromChapterNum && currentStep.chapterNum && (
+                {currentStep.isCrossSection && currentStep.fromNode && (
                   <span
                     className="wt-handoff-chip"
-                    title={`Connecting Q${currentStep.fromChapterNum} (${currentStep.fromChapterTitle}) → Q${currentStep.chapterNum} (${currentStep.chapterTitle})`}
+                    title={`${currentStep.fromNode.title} (${fileSubtitle(currentStep.fromNode)}) → ${currentStep.node.title} (${fileSubtitle(currentStep.node)})`}
                   >
-                    ↳ Connected from Q{currentStep.fromChapterNum}
+                    ↳ Connected from <SourceLink loc={currentStep.fromNode.loc}>{currentStep.fromNode.title}</SourceLink>
                   </span>
                 )}
               </div>

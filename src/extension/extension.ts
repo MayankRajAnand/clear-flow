@@ -1763,7 +1763,8 @@ function inlinePlainText(items: Inline[]): string {
 /** Formats a card's explanation bullets and attached code blocks as Markdown list items. */
 function formatBulletsMarkdown(bullets: Bullet[]): string {
   return bullets.map((b) => {
-    const prefix = b.site ? `line ${b.site.loc.line} (${b.site.label})${b.text.length ? ' — ' : ''}` : '';
+    // `b.site.label` already includes the `line N` prefix, so use it directly.
+    const prefix = b.site ? `${b.site.label}${b.text.length ? ' — ' : ''}` : '';
     const body = inlinePlainText(b.text);
     const code = b.code?.length ? '\n' + b.code.map((c) => '  ```\n  ' + c.replace(/\n/g, '\n  ') + '\n  ```').join('\n') : '';
     return `- ${prefix}${body}${code}`;

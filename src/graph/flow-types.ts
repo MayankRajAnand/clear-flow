@@ -48,7 +48,7 @@ export type Inline =
 export interface Bullet {
   text: Inline[];
   code?: string[];
-  /** Set when the bullet cites a specific line inside an enclosing declaration's body. */
+  /** Citation inside the enclosing declaration's body, with a display label that includes the line prefix. */
   site?: { label: string; loc: Loc };
 }
 

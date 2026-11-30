@@ -274,7 +274,7 @@ describe('session grouping, tab keys & pending prompts', () => {
 
     expect(g1.combinedLog.prompt).toBe('How does login work?');
     expect(g1.tabKey).toBe(g2.tabKey);
-    expect(g2.combinedLog.prompt).toBe('Q1: How does login work? · Q2: How is the token checked?');
+    expect(g2.combinedLog.prompt).toBe('How does login work? · How is the token checked?');
     expect(g3.tabKey).not.toBe(g2.tabKey);
     expect(g3.combinedLog.prompt).toBe('How does PDF billing work?');
 
@@ -283,7 +283,7 @@ describe('session grouping, tab keys & pending prompts', () => {
     writeFileSync(f2, JSON.stringify({ ...q2, history: [{ prompt: q1.prompt, answer: q1.answer, cwd: q1.cwd, timestamp: q1.timestamp }] }));
     const g2AfterEviction = resolveSessionGroup(f2);
     expect(g2AfterEviction.tabKey).toBe(g1.tabKey);
-    expect(g2AfterEviction.combinedLog.prompt).toBe('Q1: How does login work? · Q2: How is the token checked?');
+    expect(g2AfterEviction.combinedLog.prompt).toBe('How does login work? · How is the token checked?');
   });
 
   it('reads active pending prompts within TTL and ignores stale or evicted files', () => {
@@ -903,7 +903,10 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
       status: 'resolved' as const,
       symbolKind: 'function' as const,
       step: '1',
-      bullets: [{ text: [{ kind: 'text' as const, text: 'Bootstraps ' }, { kind: 'code' as const, text: 'AuthService' }] }],
+      bullets: [{
+        text: [{ kind: 'text' as const, text: 'Bootstraps ' }, { kind: 'code' as const, text: 'AuthService' }],
+        site: { label: 'line 14 · a.ts:14–16', loc: { path: `${normalizeFsPath(temp)}/src/a.ts`, line: 14 } },
+      }],
       calls: [{ title: 'initHelper', loc: { path: `${normalizeFsPath(temp)}/src/a.ts`, line: 30 }, bullets: [] }],
     };
     const nodeB = {
@@ -962,6 +965,7 @@ describe('Mermaid export, copy text & 1-hop context-curated AI explain prompt', 
 
     const copiedCard = formatCopyText({ type: 'copy', kind: 'card', node: nodeA }, model);
     expect(copiedCard).toContain('### startApp (`src/a.ts:10`)');
+    expect(copiedCard.split('\n')).toContain('- line 14 · a.ts:14–16 — Bootstraps `AuthService`');
     expect(copiedCard).toContain('- Calls `initHelper` (`src/a.ts:30`)');
 
     expect(formatTabTitle('Q1: How does applet initialization work in detail?')).toBe('Graph: How does applet initializati…');

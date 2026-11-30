@@ -10,6 +10,15 @@ function turn(prompt: string, answer: string, details: Partial<TurnLog> = {}): T
 }
 
 describe('session turn grouping', () => {
+  it('keeps one question with multiple answer sections as one original turn', () => {
+    const original = turn('How does applet communicate with nest providers.', [
+      '[registry](src/registry.ts)',
+      '## 1. One registry per app\n[initialize](src/init.ts)',
+      '## 2. Typed keys\n[keys](src/keys.ts)',
+    ].join('\n\n'));
+    expect(combineSessionTurns([original])).toBe(original);
+  });
+
   it('groups file, module, and symbol follow-ups, then starts a new graph for unrelated or reset requests', () => {
     const login = turn('How does login work?', '[login](src/auth/login.ts)');
     const validate = turn('How is the token validated?', '[validate](src/auth/validate.ts)');
@@ -20,8 +29,8 @@ describe('session turn grouping', () => {
 
     expect(groupSessionTurns([login, validate, helper, remote, invoice, reset])).toEqual([[login, validate, helper, remote], [invoice], [reset]]);
     const combined = combineSessionTurns([login, validate])!;
-    expect(combined.prompt).toBe('Q1: How does login work? · Q2: How is the token validated?');
-    expect(combined.answer).toContain('## 2. How is the token validated?');
+    expect(combined.prompt).toBe('How does login work? · How is the token validated?');
+    expect(combined.answer).toContain('## How is the token validated?');
     expect(combineSessionTurns([login, validate, invoice, reset])).toBe(reset);
   });
 
@@ -50,7 +59,7 @@ describe('session turn grouping', () => {
     const second = turn('2. Follow login', '[login](src/auth.ts)', { timestamp: 20, history: [first] });
     const third = turn('3. Check login', '[login](src/auth.ts#L3)', { timestamp: 30, history: [first, second] });
     const result = combineSessionTurns([second, third])!;
-    expect(result.prompt).toBe('Q1: 1. Find login · Q2: 2. Follow login · Q3: 3. Check login');
+    expect(result.prompt).toBe('1. Find login · 2. Follow login · 3. Check login');
     expect(result.answer.match(/^## /gm)).toHaveLength(3);
     expect(result.timestamp).toBe(third.timestamp);
   });
@@ -65,7 +74,7 @@ describe('session turn grouping', () => {
     expect(graph.nodes.map(({ loc }) => loc.path)).toEqual([
       '/repo/service/src/run.ts', '/repo/common/shared.ts', '/repo/worker/src/next.ts',
     ]);
-    expect(graph.stages.map(({ title }) => title).filter(Boolean)).toEqual(['1. First', '2. Second']);
+    expect(graph.stages.map(({ title }) => title).filter(Boolean)).toEqual(['First', 'Second']);
   });
 
   it('merges Windows turns across mixed drive-letter casing and backslash paths without duplicating cards', () => {
@@ -78,7 +87,7 @@ describe('session turn grouping', () => {
     });
 
     const combined = combineSessionTurns([second, third])!;
-    expect(combined.prompt).toBe('Q1: 1. Entry · Q2: 2. Follow-up · Q3: 3. Subfolder');
+    expect(combined.prompt).toBe('1. Entry · 2. Follow-up · 3. Subfolder');
     // Q1 and Q2 share the same Windows directory as Q2, while Q1/Q2 differ from Q3's subfolder cwd.
     const graph = build(combined, {
       exists: () => true,

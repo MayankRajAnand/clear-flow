@@ -1,6 +1,6 @@
 // Groups related turns from the same AI chat session so follow-up questions build one combined graph.
 // Restores pruned history, splits unrelated topics or "new graph" requests, and merges related Q&As
-// using nestSessionAnswer() so each question becomes a numbered section for the graph builder.
+// using nestSessionAnswer() so each original question becomes a section for the graph builder.
 import type { TurnEntry, TurnLog } from '../graph/flow-types.ts';
 import { isCodeFile } from '../graph/is-code-file.ts';
 import { mask, nestSessionAnswer, normalizeFsPath, parseTarget, segment } from '../graph/markdown/markdown-parser.ts';
@@ -97,16 +97,16 @@ export function combineSessionTurns(turns: readonly TurnLog[]): TurnLog | undefi
   const active = groupSessionTurns(withHistory(turns, target)).at(-1)!;
   if (active.length === 1) return active[0];
 
-  // 2. Merge multiple related turns into "Q1: ... · Q2: ..." with nested ## sections.
+  // 2. Merge related questions without inventing display labels.
   const targetCwd = normalizeFsPath(target.cwd);
   const questions = active.map(({ prompt }) => prompt.replace(/\s+/g, ' ').trim());
   const answer = active.map((turn, index) => {
     const cwd = normalizeFsPath(turn.cwd) === targetCwd ? undefined : turn.cwd;
-    return `## ${index + 1}. ${questions[index]}\n\n${nestSessionAnswer(turn.answer, cwd)}`;
+    return `## ${questions[index]}\n\n${nestSessionAnswer(turn.answer, cwd)}`;
   }).join('\n\n---\n\n');
   return {
     ...target,
-    prompt: questions.map((question, index) => `Q${index + 1}: ${question}`).join(' · '),
+    prompt: questions.join(' · '),
     answer,
   };
 }

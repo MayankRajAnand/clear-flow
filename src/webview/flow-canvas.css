@@ -84,11 +84,13 @@ header { padding: 10px 16px; flex: none; max-height: 50%; overflow: auto; box-si
 }
 .wt-chapter-badge {
   display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 5px;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
   font-size: 11.2px; font-weight: 600;
   background: var(--code-bg); color: var(--fg); border: 1px solid var(--line);
 }
 .wt-handoff-chip {
-  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
   font-size: 10.8px; font-weight: 600;
   background: color-mix(in srgb, #1d9e75 20%, var(--bg));
   color: var(--success);
@@ -316,13 +318,6 @@ a:hover, a:focus-visible { text-decoration: underline; }
 }
 .topic-title {
   min-width: 0; overflow-wrap: anywhere;
-}
-.subq-chip {
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 0 5px; height: 17px; border-radius: 4px; font-size: 10px; font-weight: 700;
-  background: color-mix(in srgb, var(--link) 14%, var(--bg));
-  color: color-mix(in srgb, var(--link) 85%, var(--fg));
-  border: 1px solid color-mix(in srgb, var(--link) 35%, var(--bg));
 }
 .seq-badge {
   display: inline-flex; align-items: center; justify-content: center;
